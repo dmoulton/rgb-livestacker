@@ -12,10 +12,12 @@ import asyncio
 import logging
 import os
 import sys
+import textwrap
 import threading
 
 from .calibration import Calibrator, build_flats, load_bias, load_dark
 from .config import StackConfig
+from .fitsframe import DebayeredError
 from .server import LiveStacker
 from .source import ReplaySource, WatchSource
 
@@ -131,6 +133,21 @@ def _watch_launcher(stacker: LiveStacker) -> None:
     os._exit(0)
 
 
+def _calibration_error(kind: str, exc: Exception) -> None:
+    """Say why a --bias / --dark / --flat couldn't be loaded. Short lines, each
+    marked "error:", because the launcher's log doesn't wrap and highlights them."""
+    lines = [f"--{kind} {exc}"]
+    if isinstance(exc, DebayeredError):
+        lines += [
+            f"A {kind} has to be applied to the raw data, before it becomes colour.",
+            f"Choose the folder of raw {kind} frames (.cr2 / .cr3, or Bayer FITS) instead:",
+            f"launcher: Master {kind} -> Folder...   The stacker combines them itself.",
+        ]
+    for line in lines:
+        for part in textwrap.wrap(line, 90, break_long_words=False, break_on_hyphens=False):
+            print(f"error: {part}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
@@ -169,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             master_bias = load_bias(args.bias)
         except (OSError, ValueError) as exc:
-            print(f"error: --bias {exc}", file=sys.stderr)
+            _calibration_error("bias", exc)
             return 2
 
     master_dark = None
@@ -177,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             master_dark = load_dark(args.dark, master_bias)
         except (OSError, ValueError) as exc:
-            print(f"error: --dark {exc}", file=sys.stderr)
+            _calibration_error("dark", exc)
             return 2
 
     flats = None
@@ -185,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             flats = build_flats(args.flat, master_bias)
         except (OSError, ValueError) as exc:
-            print(f"error: --flat {exc}", file=sys.stderr)
+            _calibration_error("flat", exc)
             return 2
 
     calibrator = Calibrator(cfg, master_dark, flats, master_bias)

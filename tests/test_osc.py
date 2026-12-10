@@ -255,3 +255,33 @@ def test_status_says_whether_this_is_a_colour_camera_session(tmp_path):
     st = p.status()
     assert st["osc"] is True and st["total_frames"] == 1
     assert sorted(st["channels"]) == ["B", "G", "R"]        # still tracked underneath
+
+
+@pytest.mark.parametrize("kind", ["flat", "dark", "bias"])
+def test_a_debayered_calibration_file_says_what_to_do_instead(tmp_path, capsys, kind):
+    from livestacker.__main__ import main
+    from livestacker.fitsframe import DebayeredError
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    path = folder / "flats_00001.fit"                       # as Siril converts it
+    fits.PrimaryHDU(np.ones((3, 20, 30), np.uint16)).writeto(path)
+    for read in (load_frame, read_header):
+        with pytest.raises(DebayeredError, match="already been debayered"):
+            read(path)
+    for target in (path, folder):                           # a file, or a folder holding it
+        assert main(["--replay", str(tmp_path), f"--{kind}", str(target)]) == 2
+        err = capsys.readouterr().err
+        assert f"--{kind} flats_00001.fit (in tmp) has already been debayered" in err
+        assert f"raw {kind} frames (.cr2 / .cr3, or Bayer FITS)" in err
+        assert f"Master {kind} -> Folder" in err
+        assert all(line.startswith("error:") and len(line) < 130
+                   for line in err.strip().splitlines())
+
+
+def test_other_odd_shapes_keep_the_plain_message(tmp_path):
+    from livestacker.fitsframe import DebayeredError
+    path = tmp_path / "cube.fits"
+    fits.PrimaryHDU(np.ones((5, 20, 30), np.float32)).writeto(path)
+    with pytest.raises(ValueError, match="expected 2-D data") as err:
+        load_frame(path)
+    assert not isinstance(err.value, DebayeredError)

@@ -87,6 +87,19 @@ def _bayer_of(header) -> str | None:
     return shift_pattern(pattern, x, y)
 
 
+class DebayeredError(ValueError):
+    """A colour image that has already been turned into three planes, where the
+    raw one-plane sensor data is needed."""
+
+
+def _not_raw(path: Path, shape: tuple) -> ValueError:
+    """What to say about a file that isn't a single 2-D image."""
+    if len(shape) == 3 and 3 in (shape[0], shape[2]):
+        return DebayeredError(f"{path.name} (in {path.parent.name}) has already been "
+                              "debayered: it holds 3 colour planes, not raw sensor data")
+    return ValueError(f"{path.name}: expected 2-D data, got {shape}")
+
+
 def _image_hdu(hdul):
     return next((h for h in hdul if h.data is not None), None)
 
@@ -128,7 +141,7 @@ def load_frame(path: str | Path) -> Frame:
             raise ValueError(f"{path.name}: no image data")
         data = np.asarray(hdu.data, dtype=np.float32)
         if data.ndim != 2:
-            raise ValueError(f"{path.name}: expected 2-D data, got {data.shape}")
+            raise _not_raw(path, data.shape)
         return _frame_from(path, hdu.header, data)
 
 
@@ -146,7 +159,7 @@ def read_header(path: str | Path) -> tuple[Frame, tuple[int, int]]:
             raise ValueError(f"{path.name}: no image data")
         shape = tuple(hdu.shape)
         if len(shape) != 2:
-            raise ValueError(f"{path.name}: expected 2-D data, got {shape}")
+            raise _not_raw(path, shape)
         return _frame_from(path, hdu.header, np.empty((0, 0), np.float32)), shape
 
 
