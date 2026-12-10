@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlparse
 
 import websockets
 
+from . import calibration
 from .calibration import Calibrator
 from .config import StackConfig, StretchParams
 from .fitsframe import load_frame
@@ -168,9 +169,16 @@ def _params_key(p: StretchParams) -> tuple:
 class LiveStacker:
     def __init__(self, cfg: StackConfig, host: str, ws_port: int, web_port: int,
                  calibrator: Calibrator | None = None, password: str = "",
-                 max_viewers: int | None = None):
+                 max_viewers: int | None = None, setup=None):
         self.cfg = cfg
         self._httpd = None
+        # `setup()` returns the Calibrator; it runs once the server is up (building
+        # masters can take a while), and subs wait in the queue until it is done
+        self._setup = setup
+        self.setup_error: Exception | None = None
+        self.activity = ""                # what the server is busy building, if anything
+        self.on_activity = None           # optional callback(text)
+        self._finished: asyncio.Event | None = None
         self.max_viewers = MAX_VIEWERS
         self.set_max_viewers(MAX_VIEWERS if max_viewers is None else max_viewers)
         self.on_viewers = None            # optional callback(n): live browser count changed
@@ -289,7 +297,17 @@ class LiveStacker:
                 pass
 
     def _status_json(self) -> str:
-        return json.dumps({**self.pipeline.status(), "auth": bool(self.password)})
+        return json.dumps({**self.pipeline.status(), "auth": bool(self.password),
+                           "activity": self.activity})
+
+    def _set_activity(self, text: str) -> None:
+        self.activity = text
+        if self.on_activity is not None:
+            try:
+                self.on_activity(text)
+            except Exception:
+                pass
+        self._broadcast_status()
 
     # -- public API used by the frame source --------------------------------
 
@@ -305,7 +323,25 @@ class LiveStacker:
 
     # -- frame worker thread -----------------------------------------------
 
+    def _run_setup(self) -> bool:
+        """Load / build the calibration. False if it can't be (the server stops)."""
+        if self._setup is None:
+            return True
+        try:
+            self.pipeline.calibrator = self._setup()
+            return True
+        except Exception as exc:
+            self.setup_error = exc
+            self._threadsafe(self._finished.set)
+            return False
+        finally:
+            self._set_activity("")
+
     def _worker_loop(self) -> None:
+        # (a dark library also builds its masters here, when the first sub needs one)
+        calibration.on_activity = self._set_activity
+        if not self._run_setup():
+            return
         while not self._stop.is_set():
             try:
                 path = self._frames.get(timeout=0.5)
@@ -726,6 +762,7 @@ class LiveStacker:
     async def run(self) -> None:
         self.bind()           # (a no-op when main() already did)
         self._loop = asyncio.get_running_loop()
+        self._finished = asyncio.Event()
         self._worker.start()
         self._renderer.start()
         threading.Thread(target=self._serve_http, daemon=True).start()
@@ -735,7 +772,7 @@ class LiveStacker:
                                     max_size=64 * 1024):
             log.info("websocket on ws://%s:%d", self.host or "localhost",
                      self.ws_port)
-            await asyncio.Future()  # run forever
+            await self._finished.wait()    # forever, unless setup fails
 
     def shutdown(self) -> None:
         self._stop.set()

@@ -72,6 +72,10 @@
   }
   .sub { color: var(--dim); font-size: 12px; margin: 18px 0 0; overflow-wrap: anywhere; }
   #signout { margin-top: 14px; }
+  #activity {                      /* building a master: why nothing is moving yet */
+    margin: 8px 0 0; padding: 8px 10px; border: 1px solid #2c5580; border-radius: 6px;
+    background: #12233a; color: #9fccff; font-size: 12px;
+  }
   #cal-warn {                      /* calibration trouble: hard to miss */
     margin: 8px 0 0; padding: 8px 10px; border: 1px solid #8a6a1f; border-radius: 6px;
     background: #2a2212; color: #f0c060; font-size: 12px; overflow-wrap: anywhere;
@@ -125,6 +129,7 @@
       <h1>WebStacker</h1>
       <div id="conn" class="down">connecting…</div>
     </div>
+    <div id="activity" hidden></div>
     <div id="cal-warn" hidden></div>
 
     <h2>Display stretch (linked)</h2>
@@ -362,6 +367,10 @@ function renderStatus(s) {
       off: "off", none: "…" }[c.white_balance] || c.white_balance || "–";
   }
 
+  $("activity").hidden = !s.activity;
+  $("activity").textContent = s.activity ? "⏳ " + s.activity + "…" : "";
+  $("empty").textContent = s.activity
+    ? s.activity + "…" : "Waiting for the first stacked frame…";
   const warnings = (s.calibration && s.calibration.warnings) || [];
   $("cal-warn").hidden = !warnings.length;
   $("cal-warn").replaceChildren(...warnings.map((text) => {

@@ -179,6 +179,11 @@ balance, gamma or brightness applied; exposure, ISO and time come from the EXIF.
      camera counts. A dark whose baseline has **already been removed** (it sits
      near zero) is recognised, so the bias isn't taken off it twice; it needs the
      matching bias to remove the baseline from the lights;
+   - **saved masters:** a flat, dark or bias combined from several frames is saved
+     in a `webstacker-master` folder beside them and reused at the next start. It
+     is rebuilt if a frame is added, removed or changed; deleting the folder is
+     always safe. While one is being built the launcher and the web page say so
+     (the server is already up, and subs wait in line);
    - anything wrong with calibration (skipped, mismatched) is shown in an amber
      box at the top of the web page and highlighted in the launcher's log;
    - flat-field division (`--flat`), one master flat per `FILTER`, applied to

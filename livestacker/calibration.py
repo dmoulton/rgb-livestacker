@@ -12,15 +12,20 @@ exposure-scaled dark is then correct rather than approximate.
 from __future__ import annotations
 
 import collections
+import hashlib
 import logging
+import os
 import re
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from astropy.io import fits
 from scipy.ndimage import median_filter
 
 from .debayer import bayer_planes
-from .fitsframe import Frame, load_frame, median_combine, read_header
+from .fitsframe import Frame, _not_raw, load_frame, median_combine, read_header
 from .config import StackConfig
 
 log = logging.getLogger("livestacker.calibration")
@@ -84,27 +89,150 @@ def _to_counts(data: np.ndarray, label: str) -> np.ndarray:
     return (data * FULL_SCALE).astype(np.float32)
 
 
-def _combine_files(files: list[Path], label: str) -> tuple[np.ndarray, dict]:
-    data = load_frame(files[0]).data if len(files) == 1 else median_combine(files)
+# -- saving combined masters, so they are only built once -------------------
+
+CACHE_DIR = "webstacker-master"      # made beside the frames the master came from
+# set by the server: told what is being built, "" when done
+on_activity = None
+
+
+def _say(text: str) -> None:
+    if on_activity is not None:
+        try:
+            on_activity(text)
+        except Exception:            # reporting must never stop a build
+            pass
+
+
+def _fingerprint(files: list[Path], root: Path) -> str:
+    """Changes if a frame is added, removed, replaced or edited."""
+    lines = []
+    for f in sorted(files):
+        st = f.stat()
+        lines.append(f"{os.path.relpath(f, root)}|{st.st_size}|{st.st_mtime_ns}")
+    return hashlib.sha1("\n".join(lines).encode()).hexdigest()
+
+
+def _cache_name(kind: str, head: Frame) -> str:
+    """e.g. flat_OSC.fit, dark_30s_gain1600.fit, bias_gain30_offset30.fit"""
+    bits = [kind]
+    if kind == "flat":
+        bits.append(head.filter)
+    if kind == "dark" and head.exptime:
+        bits.append(f"{head.exptime:g}s")
+    if kind != "flat":
+        if head.gain is not None:
+            bits.append(f"gain{head.gain:g}")
+        if head.offset is not None:
+            bits.append(f"offset{head.offset:g}")
+    if kind == "dark" and head.ccd_temp is not None:
+        bits.append(f"{head.ccd_temp:.0f}C")
+    return re.sub(r"[^A-Za-z0-9.+_-]", "-", "_".join(bits)) + ".fit"
+
+
+def _combined(files: list[Path], kind: str) -> np.ndarray:
+    """The median of `files`: read back from the saved master if those exact files
+    were combined before, else built now and saved."""
+    if len(files) == 1:
+        return load_frame(files[0]).data
+    root = Path(os.path.commonpath([str(f.parent) for f in files]))
+    head = read_header(files[0])[0]
+    saved = root / CACHE_DIR / _cache_name(kind, head)
+    key = _fingerprint(files, root)
+    try:
+        with fits.open(saved, memmap=False) as hdul:
+            if hdul[0].header.get("WSKEY") == key:
+                log.info("master %s: using the one saved earlier (%s/%s)",
+                         kind, CACHE_DIR, saved.name)
+                return np.array(hdul[0].data, dtype=np.float32)
+        log.info("master %s: the frames have changed since it was saved", kind)
+    except FileNotFoundError:
+        pass
+    except Exception as exc:         # damaged or unreadable: just rebuild it
+        log.warning("couldn't read the saved master %s: %s", saved.name, exc)
+
+    what = f"Building master {kind} from {len(files)} frames"
+    _say(what)
+    last = [0.0]
+
+    def progress(done: int, total: int, doing: str) -> None:
+        if time.time() - last[0] < 0.5 and done < total:
+            return
+        last[0] = time.time()
+        step = (f"reading {done} of {total}" if doing == "reading"
+                else f"combining {100 * done // total}%")
+        _say(f"{what}: {step}")
+
+    try:
+        data = median_combine(files, progress=progress)
+        _save_master(saved, data, kind, head, key, len(files))
+    finally:
+        _say("")
+    return data
+
+
+def _save_master(path: Path, data: np.ndarray, kind: str, head: Frame, key: str,
+                 count: int) -> None:
+    header = fits.Header()
+    header["IMAGETYP"] = f"MASTER {kind.upper()}"
+    for name, value in (("FILTER", head.filter if head.filter != "?" else None),
+                        ("EXPTIME", head.exptime), ("GAIN", head.gain),
+                        ("OFFSET", head.offset), ("CCD-TEMP", head.ccd_temp),
+                        ("XBINNING", head.xbinning), ("BAYERPAT", head.bayer)):
+        if value is not None:
+            header[name] = value
+    header["WSRAW"] = (head.from_raw or head.path.suffix.lower() in RAW_SUFFIXES,
+                       "from camera raw: black level already removed")
+    header["WSCOUNT"] = (count, "frames combined")
+    header["WSKEY"] = (key, "which frames these were")
+    try:
+        path.parent.mkdir(exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        fits.PrimaryHDU(data, header).writeto(part, overwrite=True)
+        os.replace(part, path)       # never leave a half-written master behind
+        log.info("master %s saved: %s/%s", kind, CACHE_DIR, path.name)
+    except OSError as exc:           # read-only drive, full disk: carry on without
+        log.warning("couldn't save the master %s (it will be rebuilt next time): %s",
+                    kind, exc)
+
+
+def _combine_files(files: list[Path], label: str, kind: str) -> tuple[np.ndarray, dict]:
+    data = _combined(files, kind)
     return _to_counts(data, label), _meta(read_header(files[0])[0])
 
 
 def _frames_under(path: Path) -> list[Path]:
-    files = sorted(p for p in path.rglob("*") if p.suffix.lower() in FITS_SUFFIXES)
+    files = sorted(p for p in path.rglob("*") if p.suffix.lower() in FITS_SUFFIXES
+                   and CACHE_DIR not in p.relative_to(path).parts[:-1])
     if not files:
         raise FileNotFoundError(f"no FITS files under {path}")
     return files
 
 
-def _combine(path: str | Path) -> tuple[np.ndarray, dict, str]:
+def check_calibration(path: str | Path) -> None:
+    """Quick look at a --bias / --dark / --flat, reading headers only, so that a
+    wrong choice is reported at once rather than after the server has started.
+    Raises OSError / ValueError."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"no such file or folder: {path}")
+    for f in (_frames_under(path) if path.is_dir() else [path]):
+        if f.suffix.lower() in RAW_SUFFIXES:
+            continue
+        header = fits.getheader(f)
+        if header.get("NAXIS") == 3 and header.get("NAXIS3") == 3:
+            raise _not_raw(f, (3, header.get("NAXIS2"), header.get("NAXIS1")))
+
+
+def _combine(path: str | Path, kind: str = "dark") -> tuple[np.ndarray, dict, str]:
     """Median-combine every FITS under `path` (or load it, if it's one file).
     Returns (data in camera counts, meta-from-first-frame, human label)."""
     path = Path(path)
     if path.is_dir():
         files = _frames_under(path)
-        data, meta = _combine_files(files, str(path))
+        data, meta = _combine_files(files, str(path), kind)
         return data, meta, f"{path} ({len(files)} frames)"
-    data, meta = _combine_files([path], str(path))
+    data, meta = _combine_files([path], str(path), kind)
     return data, meta, str(path)
 
 
@@ -124,7 +252,7 @@ class MasterBias:
 
     @classmethod
     def build(cls, path: str | Path) -> "MasterBias":
-        data, meta, label = _combine(path)
+        data, meta, label = _combine(path, "bias")
         log.info("master bias: %s  %s", label, _describe(meta))
         return cls(data, meta, label)
 
@@ -313,7 +441,7 @@ class BiasLibrary(_Library):
         if i not in self._made:
             meta, files = self.groups[i]
             label = str(files[0]) if len(files) == 1 else f"{files[0].parent} ({len(files)} frames)"
-            data, meta_ = _combine_files(files, label)
+            data, meta_ = _combine_files(files, label, "bias")
             log.info("master bias: %s  %s", label, _describe(meta_))
             self._made[i] = MasterBias(data, meta_, label)
         return self._made[i], []
@@ -347,7 +475,7 @@ class DarkLibrary(_Library):
         if i not in self._made:
             meta, files = self.groups[i]
             label = str(files[0]) if len(files) == 1 else f"{files[0].parent} ({len(files)} frames)"
-            data, meta_ = _combine_files(files, label)
+            data, meta_ = _combine_files(files, label, "dark")
             bias = self.bias.for_frame(frame)[0] if self.bias else None
             self._made[i] = MasterDark.from_data(data, meta_, label, bias)
         return self._made[i].for_frame(frame, bias_applied)
@@ -378,7 +506,7 @@ def load_dark(path: str | Path, bias=None) -> "MasterDark | DarkLibrary":
         files = groups[0][1]
         meta_frame = read_header(files[0])[0]
         label = f"{files[0]}" if len(files) == 1 else f"{path} ({len(files)} frames)"
-        data, meta = _combine_files(files, label)
+        data, meta = _combine_files(files, label, "dark")
     else:
         meta_frame = read_header(path)[0]
         data, meta, label = _combine(path)
@@ -445,21 +573,23 @@ def build_flats(path: str | Path,
     or a folder of raw flats). Keyed by normalised filter name. If a bias is
     supplied it is subtracted before the flat is normalised."""
     path = Path(path)
-    if path.is_dir():
-        files = sorted(p for p in path.rglob("*") if p.suffix.lower() in FITS_SUFFIXES)
-        if not files:
-            raise FileNotFoundError(f"no FITS files under {path}")
-    else:
-        files = [path]
+    files = _frames_under(path) if path.is_dir() else [path]
 
     by_filter: dict[str, list[Frame]] = collections.defaultdict(list)
+    raw_head = None
     for f in files:
-        fr = read_header(f)[0]
+        if f.suffix.lower() in RAW_SUFFIXES:
+            # camera raws have no filter to sort by, and each costs a file read to
+            # open: look at the first only
+            raw_head = raw_head or read_header(f)[0]
+            fr = replace(raw_head, path=f)
+        else:
+            fr = read_header(f)[0]
         by_filter[fr.filter].append(fr)
 
     out: dict[str, MasterFlat] = {}
     for filt, frames in by_filter.items():
-        data = _to_counts(median_combine([fr.path for fr in frames]), f"flat [{filt}]")
+        data = _to_counts(_combined([fr.path for fr in frames], "flat"), f"flat [{filt}]")
         debiased = False
         use = bias.for_frame(frames[0], shape=data.shape)[0] if bias is not None else None
         if use is not None:
@@ -480,7 +610,8 @@ def _meta(frame: Frame) -> dict:
         "gain": frame.gain,
         "offset": frame.offset,
         "xbinning": frame.xbinning,
-        "raw": frame.path.suffix.lower() in RAW_SUFFIXES if hasattr(frame.path, "suffix") else False,
+        "raw": frame.from_raw or (frame.path.suffix.lower() in RAW_SUFFIXES
+                                  if hasattr(frame.path, "suffix") else False),
         "temp": frame.ccd_temp,
     }
 

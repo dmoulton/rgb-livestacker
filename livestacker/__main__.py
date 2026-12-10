@@ -15,7 +15,8 @@ import sys
 import textwrap
 import threading
 
-from .calibration import Calibrator, build_flats, load_bias, load_dark
+from .calibration import (Calibrator, build_flats, check_calibration, load_bias,
+                          load_dark)
 from .config import StackConfig
 from .fitsframe import DebayeredError
 from .server import LiveStacker
@@ -102,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 VIEWERS_MARKER = "@@viewers "          # the launcher watches for lines starting with this
+ACTIVITY_MARKER = "@@activity "        # ... and this: what is being built ("" = nothing)
 
 
 LIMIT_MARKER = "@@max_viewers "         # launcher -> server: change the viewer limit
@@ -131,6 +133,12 @@ def _watch_launcher(stacker: LiveStacker) -> None:
         pass
     logging.getLogger("livestacker").info("launcher is gone: stopping")
     os._exit(0)
+
+
+class _CalibrationFailed(Exception):
+    def __init__(self, kind: str, reason: Exception):
+        super().__init__(f"--{kind} {reason}")
+        self.kind, self.reason = kind, reason
 
 
 def _calibration_error(kind: str, exc: Exception) -> None:
@@ -181,37 +189,37 @@ def main(argv: list[str] | None = None) -> int:
         crop_left=args.crop_left, crop_right=args.crop_right,
     )
 
-    master_bias = None
-    if args.bias:
-        try:
-            master_bias = load_bias(args.bias)
-        except (OSError, ValueError) as exc:
-            _calibration_error("bias", exc)
-            return 2
+    # look at the calibration files now (headers only), so a wrong choice is
+    # reported at once; the actual loading happens once the server is up
+    for kind in ("bias", "dark", "flat"):
+        path = getattr(args, kind)
+        if path:
+            try:
+                check_calibration(path)
+            except (OSError, ValueError) as exc:
+                _calibration_error(kind, exc)
+                return 2
 
-    master_dark = None
-    if args.dark:
+    def load_calibration() -> Calibrator:
+        kind = "bias"
         try:
-            master_dark = load_dark(args.dark, master_bias)
+            master_bias = load_bias(args.bias) if args.bias else None
+            kind = "dark"
+            master_dark = load_dark(args.dark, master_bias) if args.dark else None
+            kind = "flat"
+            flats = build_flats(args.flat, master_bias) if args.flat else None
         except (OSError, ValueError) as exc:
-            _calibration_error("dark", exc)
-            return 2
-
-    flats = None
-    if args.flat:
-        try:
-            flats = build_flats(args.flat, master_bias)
-        except (OSError, ValueError) as exc:
-            _calibration_error("flat", exc)
-            return 2
-
-    calibrator = Calibrator(cfg, master_dark, flats, master_bias)
+            raise _CalibrationFailed(kind, exc) from exc
+        return Calibrator(cfg, master_dark, flats, master_bias)
 
     # The password comes from the environment, not a flag, so it never shows up
     # in a process listing or the launcher's command echo.
     password = os.environ.get("LIVESTACK_PASSWORD", "")
-    stacker = LiveStacker(cfg, args.host, args.ws_port, args.web_port, calibrator,
-                          password=password, max_viewers=args.max_viewers)
+    needs_loading = bool(args.bias or args.dark or args.flat)
+    stacker = LiveStacker(cfg, args.host, args.ws_port, args.web_port,
+                          None if needs_loading else Calibrator(cfg),
+                          password=password, max_viewers=args.max_viewers,
+                          setup=load_calibration if needs_loading else None)
     if password:
         logging.getLogger("livestacker").info("password protection is ON")
 
@@ -236,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
         # tell the launcher how many browsers are connected (a line it reads and
         # does not show in its log)
         stacker.on_viewers = lambda n: print(f"{VIEWERS_MARKER}{n}", flush=True)
+        # ... and what it is busy building
+        stacker.on_activity = lambda t: print(f"{ACTIVITY_MARKER}{t}", flush=True)
 
     try:
         source.start()
@@ -250,6 +260,13 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         source.stop()
         stacker.shutdown()
+    if stacker.setup_error is not None:
+        failed = stacker.setup_error
+        if isinstance(failed, _CalibrationFailed):
+            _calibration_error(failed.kind, failed.reason)
+        else:
+            print(f"error: could not load the calibration: {failed}", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -29,6 +29,7 @@ class Frame:
     object_name: str = ""  # OBJECT keyword: the target's name ("" if absent)
     bayer: str | None = None  # colour sensor: the mosaic's 2x2 layout ("RGGB", ...); None = mono
     offset: float | None = None  # OFFSET keyword: the camera's baseline setting
+    from_raw: bool = False       # a saved master built from camera raw files
 
 
 # Map common filter-name spellings onto single-letter RGB channels. Anything
@@ -124,6 +125,7 @@ def _frame_from(path: Path, header, data: np.ndarray) -> Frame:
         imagetyp=str(header.get("IMAGETYP", "") or "").strip(),
         object_name=str(header.get("OBJECT", "") or "").strip(),
         offset=_num("OFFSET"),
+        from_raw=bool(header.get("WSRAW", False)),
         bayer=_bayer_of(header) if data.ndim == 2 else None,
     )
 
@@ -163,18 +165,20 @@ def read_header(path: str | Path) -> tuple[Frame, tuple[int, int]]:
         return _frame_from(path, hdu.header, np.empty((0, 0), np.float32)), shape
 
 
-def median_combine(paths: list[Path], strip_rows: int = 128) -> np.ndarray:
+def median_combine(paths: list[Path], strip_rows: int = 128,
+                   progress=None) -> np.ndarray:
     """Per-pixel median of many same-sized frames, built a strip of rows at a
     time so only `len(paths) * strip_rows` rows are in memory rather than every
     frame in full (50 flats at 8 MP would be ~1.7 GB). Same result as
-    `np.median(np.stack(frames), axis=0)`."""
+    `np.median(np.stack(frames), axis=0)`. `progress(done, total, doing)` is
+    called as it goes."""
     shapes = {read_header(p)[1] for p in paths}
     if len(shapes) != 1:
         raise ValueError("frames differ in size: "
                          + ", ".join(f"{s[1]}x{s[0]}" for s in sorted(shapes)))
     h, w = shapes.pop()
     if any(is_raw(p) for p in paths):
-        return _median_combine_raw(paths, (h, w), strip_rows)
+        return _median_combine_raw(paths, (h, w), strip_rows, progress)
     out = np.empty((h, w), np.float32)
     for r0 in range(0, h, strip_rows):
         r1 = min(h, r0 + strip_rows)
@@ -183,6 +187,8 @@ def median_combine(paths: list[Path], strip_rows: int = 128) -> np.ndarray:
             with fits.open(p, memmap=False) as hdul:
                 strip[i] = _image_hdu(hdul).section[r0:r1]
         out[r0:r1] = np.median(strip, axis=0)
+        if progress:
+            progress(r1, h, "combining")
     return out
 
 
@@ -209,7 +215,7 @@ def guess_object(folder: str | Path, max_files: int = 60) -> str:
 
 
 def _median_combine_raw(paths: list[Path], shape: tuple[int, int],
-                        strip_rows: int) -> np.ndarray:
+                        strip_rows: int, progress=None) -> np.ndarray:
     """`median_combine` for raw files, which can only be decoded whole: decode each
     one once into a scratch file on disk, then take the median strip by strip, so
     30 darks of a 24 MP sensor need disk space (~3 GB) rather than that much RAM."""
@@ -220,9 +226,13 @@ def _median_combine_raw(paths: list[Path], shape: tuple[int, int],
         stack = np.memmap(Path(tmp) / "frames.f32", dtype=np.float32, mode="w+",
                           shape=(len(paths), h, w))
         for i, p in enumerate(paths):
+            if progress:
+                progress(i + 1, len(paths), "reading")
             stack[i] = load_frame(p).data
         for r0 in range(0, h, strip_rows):
             r1 = min(h, r0 + strip_rows)
             out[r0:r1] = np.median(stack[:, r0:r1], axis=0)
+            if progress:
+                progress(r1, h, "combining")
         del stack
     return out

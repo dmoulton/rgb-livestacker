@@ -57,6 +57,15 @@ DEFAULTS = {
 
 VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
 LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
+ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
+
+
+def parse_activity(line: str) -> str | None:
+    """What the server says it is building ('' = finished), or None if the line
+    isn't about that."""
+    if not line.startswith(ACTIVITY_MARKER.rstrip()):
+        return None
+    return line[len(ACTIVITY_MARKER):].strip()
 
 
 def parse_viewers(line: str) -> int | None:
@@ -439,7 +448,10 @@ class Launcher:
             while True:
                 line = self.log_q.get_nowait()
                 n = parse_viewers(line)
-                if n is None:
+                activity = parse_activity(line)
+                if activity is not None:
+                    self._show_activity(activity)
+                elif n is None:
                     self._append(line)
                 else:
                     self._show_viewers(n)
@@ -475,6 +487,15 @@ class Launcher:
             self.proc.stdin.flush()
         except (OSError, ValueError):
             pass
+
+    def _show_activity(self, text: str) -> None:
+        """Beside Start / Stop: what is being built, else just 'running'."""
+        if self.proc is None:
+            return
+        if text:
+            self.status.configure(text=f"⏳ {text}…", foreground="#c80")
+        else:
+            self.status.configure(text="running", foreground="#3a8")
 
     def _show_viewers(self, n: int | None) -> None:
         """n browsers connected right now; None = the stacker isn't running."""
