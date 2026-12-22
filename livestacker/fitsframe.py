@@ -30,6 +30,13 @@ class Frame:
     bayer: str | None = None  # colour sensor: the mosaic's 2x2 layout ("RGGB", ...); None = mono
     offset: float | None = None  # OFFSET keyword: the camera's baseline setting
     from_raw: bool = False       # a saved master built from camera raw files
+    # for the description saved inside the PNG
+    date_local: str = ""         # DATE-LOC (camera raw: the camera's clock)
+    make: str = ""
+    camera: str = ""             # INSTRUME / EXIF model
+    telescope: str = ""
+    focal_length: float | None = None    # mm
+    iso: float | None = None     # camera raw only (FITS has a GAIN, not an ISO)
 
 
 # Map common filter-name spellings onto single-letter RGB channels. Anything
@@ -127,6 +134,10 @@ def _frame_from(path: Path, header, data: np.ndarray) -> Frame:
         offset=_num("OFFSET"),
         from_raw=bool(header.get("WSRAW", False)),
         bayer=_bayer_of(header) if data.ndim == 2 else None,
+        date_local=str(header.get("DATE-LOC", "") or ""),
+        camera=str(header.get("INSTRUME", "") or "").strip()[:80],
+        telescope=str(header.get("TELESCOP", "") or "").strip()[:80],
+        focal_length=_num("FOCALLEN") or None,
     )
 
 

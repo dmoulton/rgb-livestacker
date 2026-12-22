@@ -22,6 +22,7 @@ from .calibration import Calibrator, _name as _public_name
 from .config import RGB_FILTERS, StackConfig, StretchParams
 from .debayer import choose_method, debayer
 from .fitsframe import NARROWBAND_FILTERS, Frame, is_light
+from .pngmeta import Sub, png_info
 from .processing import (
     SceneModeler, add_ha, apply_luminance, apply_stretch, auto_stretch, combine,
     lrgb_chroma, midtones_for, stretch_stats,
@@ -81,6 +82,8 @@ class Pipeline:
         self._osc_logged = False
         self._osc = False               # a colour-camera session (Bayer frames)
         self.accepted = 0              # subs stacked (an OSC sub feeds three channels)
+        self._subs: list[Sub] = []             # what each stacked sub was
+        self._shown_subs: tuple[Sub, ...] = ()  # ... those in the current image
 
     # -- ingestion ---------------------------------------------------------
 
@@ -184,6 +187,9 @@ class Pipeline:
             ch.add(img, valid)
             ch.last_path = frame.path.name
         self.accepted += 1
+        self._subs.append(Sub(
+            label, frame.exptime, frame.date_obs, frame.date_local, frame.make,
+            frame.camera, frame.telescope, frame.focal_length, frame.gain, frame.iso))
         if recombine:
             self.recombine()
         return IngestResult(True, label, frame.path.name,
@@ -214,6 +220,7 @@ class Pipeline:
             self._chroma = chroma
             self._pedestal = out.pedestal
             self._stats = stats
+            self._shown_subs = tuple(self._subs)
             self._auto_params = auto_stretch(rgb) if rgb is not None else None
 
     # -- rendering -------------------------------------------------------
@@ -229,8 +236,12 @@ class Pipeline:
         black, sky = stats       # the strength is this browser's own choice
         return replace(params, black=black, midtones=midtones_for(sky, params.strength))
 
-    def _render(self, params: StretchParams) -> Image.Image | None:
+    def _render(self, params: StretchParams,
+                about: list[Sub] | None = None) -> Image.Image | None:
+        """This browser's picture. `about`, if given, collects the subs that are
+        actually in it (not, say, the Ha ones when narrowband is unticked)."""
         with self._lock:
+            subs = self._shown_subs
             # recombine() swaps in new arrays and nothing downstream writes to
             # these, so a reference is a safe snapshot — no copy needed
             rgb, lum, chroma = self._linear_rgb, self._linear_lum, self._chroma
@@ -239,10 +250,15 @@ class Pipeline:
         if rgb is None:
             return None
         eff = self._resolve_params(params)
+        shown = {s.filter for s in subs} & {"R", "G", "B", "RGB"} or {"L"}
         if lum is not None and eff.lum > 1e-3:
             rgb = apply_luminance(rgb, lum, min(eff.lum, 1.0), chroma, pedestal)
+            shown.add("L")
         if ha is not None and eff.narrowband and eff.ha > 1e-3:
             rgb = add_ha(rgb, ha, eff.ha)
+            shown.add("H")
+        if about is not None:
+            about.extend(s for s in subs if s.filter in shown)
         return Image.fromarray(apply_stretch(rgb, eff), mode="RGB")
 
     def render_preview(self, params: StretchParams) -> bytes | None:
@@ -261,11 +277,13 @@ class Pipeline:
         return buf.getvalue()
 
     def snapshot_png(self, params: StretchParams) -> bytes | None:
-        img = self._render(params)
+        subs: list[Sub] = []
+        img = self._render(params, subs)
         if img is None:
             return None
+        info, exif = png_info(self.cfg.object_name or self._detected_object, subs)
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
+        img.save(buf, format="PNG", pnginfo=info, exif=exif)
         return buf.getvalue()
 
     # -- status --------------------------------------------------------
