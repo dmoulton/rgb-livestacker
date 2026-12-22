@@ -377,6 +377,13 @@ function applyParams(p) {
   }
 }
 
+// "M45-livestack.png", from the object name; characters a file name can't hold
+// (on Windows especially) become dashes
+function saveName(object) {
+  const name = object.replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-").replace(/^[\s.-]+|[\s.-]+$/g, "");
+  return name ? `${name}-livestack.png` : "livestack.png";
+}
+
 // the snapshot link carries this browser's settings so the PNG matches its view
 function updateSaveLink() {
   const p = currentParams();
@@ -444,6 +451,7 @@ function renderStatus(s) {
   $("object").textContent = object;
   $("object").hidden = !object;
   document.title = object ? `${object} — WebStacker` : "WebStacker";
+  $("save").download = saveName(object);
   $("signout").hidden = !s.auth;          // only when a password is set
   $("lum-ctl").hidden = !s.luminance;
   $("ha-ctl").hidden = !s.ha;

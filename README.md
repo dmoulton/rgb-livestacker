@@ -102,6 +102,7 @@ settings (stretch, gamma, green-noise, luminance, zoom, panel) are **per
 browser**: each is remembered in that browser, and the server renders each one
 its own preview, so moving a slider in one never changes another's picture. The
 "Save full-res PNG" link downloads the image with *that* browser's settings.
+The file is named after the object, for example `M45-livestack.png`.
 On an iPhone or iPad it opens the full-size image on the page instead: touch and
 hold it and choose **Save to Photos**.
 
