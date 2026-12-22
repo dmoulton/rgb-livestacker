@@ -13,6 +13,7 @@ import atexit
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -58,6 +59,23 @@ DEFAULTS = {
 VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
 LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
 ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
+
+
+def lan_address() -> str | None:
+    """This computer's address on the local network, or None if it has none."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            # nothing is sent: this only asks which of our addresses would be used
+            s.connect(("10.255.255.255", 1))
+            found = [s.getsockname()[0]]
+    except OSError:
+        found = []
+    if not found or found[0].startswith(("127.", "0.")):
+        try:                          # a network with no route out (a field hotspot)
+            found = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            found = []
+    return next((a for a in found if not a.startswith(("127.", "0.", "169.254."))), None)
 
 
 def parse_activity(line: str) -> str | None:
@@ -116,6 +134,7 @@ class Launcher:
 
         self._viewers_n: int | None = None
         self.proc: subprocess.Popen | None = None
+        self._served: tuple[bool, str] | None = None     # running: (shared?, web port)
         self.log_q: "queue.Queue[str]" = queue.Queue()
         # not in self.v: that is what gets saved to disk, and a password should
         # not be written there — it is asked for again at each launch
@@ -296,6 +315,14 @@ class Launcher:
         self.stop_btn.pack(side="left", padx=6)
         self.status = ttk.Label(run, text="idle", foreground="#888")
         self.status.pack(side="left", padx=12)
+        # where phones and other computers find the page (.local names often
+        # don't work on Android, so it is the number that is shown)
+        self.address = tk.StringVar()
+        self.address_label = ttk.Label(run, foreground="#888")
+        self.address_label.pack(side="left", padx=(12, 4))
+        self.address_box = ttk.Entry(run, textvariable=self.address, width=27,
+                                     state="readonly")
+        self.v["share_lan"].trace_add("write", lambda *_: self._show_address())
         self.viewers = ttk.Label(run, text="")          # live browser count
         self.viewers.pack(side="right", padx=4)
 
@@ -310,6 +337,7 @@ class Launcher:
         self.log["yscrollcommand"] = sb.set
 
         self._sync()
+        self._watch_address()
         # open wide enough that the path boxes have room (they stretch with the window),
         # and tall enough for everything *expanded*: a section left collapsed from last
         # time then gives its space to the log, rather than shrinking the window
@@ -444,6 +472,25 @@ class Launcher:
                                                   ("All files", "*.*")])
         if f:
             self.v[key].set(f)
+
+    def _show_address(self) -> None:
+        # while running, it is what the server was started with that counts
+        shared, port = self._served or (bool(self.v["share_lan"].get()),
+                                        str(self.v["web_port"].get()))
+        ip = lan_address() if shared else None
+        self.address.set(f"http://{ip}:{port}" if ip else "")
+        if ip:
+            self.address_label.configure(text="On your phone:")
+            self.address_box.pack(side="left")
+        else:
+            self.address_box.pack_forget()
+            self.address_label.configure(
+                text="no network found" if shared else
+                "this computer only (see Share on local network)")
+
+    def _watch_address(self) -> None:
+        self._show_address()               # Wi-Fi can change while we are open
+        self.root.after(5000, self._watch_address)
 
     def _append(self, text: str) -> None:
         self.log["state"] = "normal"
@@ -635,6 +682,8 @@ class Launcher:
             messagebox.showerror("Livestacker", f"Could not start:\n{exc}")
             return
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        self._served = (bool(self.v["share_lan"].get()), str(self.v["web_port"].get()))
+        self._show_address()
 
         self.start_btn["state"] = "disabled"
         self.stop_btn["state"] = "normal"
@@ -660,6 +709,8 @@ class Launcher:
 
     def _finished(self, code: int) -> None:
         self.proc = None
+        self._served = None
+        self._show_address()
         self._show_viewers(None)
         self.start_btn["state"] = "normal"
         self.stop_btn["state"] = "disabled"

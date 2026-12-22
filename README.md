@@ -69,6 +69,10 @@ cursor, `+` / `-` zoom, `1` is 100%, `0` is Fit, and double-click toggles
 between them. The browser is sent the full-resolution image automatically once
 you zoom past what the downscaled preview can show.
 
+**Phones and other computers.** Tick *Share on local network* and the launcher
+shows the address to type, beside Start and Stop. Use that number rather than a
+`.local` name, which many Android phones can't look up.
+
 **Host view (optional).** Type a *Host password* into the launcher (or set
 `LIVESTACK_HOST_PASSWORD`). Use **Host sign in** at the bottom of the web page,
 from any device, and you are the host. Every other browser then has a **Get
