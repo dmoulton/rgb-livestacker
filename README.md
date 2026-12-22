@@ -105,7 +105,8 @@ its own preview, so moving a slider in one never changes another's picture. The
 
 On a phone held upright the image sits at the top with the controls underneath,
 so you can watch it change as you drag a slider; the arrow beside the zoom
-buttons hides the controls for a full-screen image. Phones also get bigger tap
+buttons hides the controls for a full-screen image. Pinch to zoom the image and
+drag with one finger to move around it. Phones also get bigger tap
 targets, a folded **Session** table, and only the stretch sliders that are
 currently in use.
 
