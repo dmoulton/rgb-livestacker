@@ -16,3 +16,4 @@ __pycache__/
 !livestacker/web/*.png
 scratch/
 launcher-settings.json
+control.json

@@ -13,7 +13,6 @@ import atexit
 import json
 import os
 import queue
-import socket
 import subprocess
 import sys
 import threading
@@ -23,110 +22,13 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-SETTINGS = Path(__file__).resolve().parent.parent / "launcher-settings.json"
-
-DEFAULTS = {
-    "mode": "watch",
-    "object_name": "",
-    "object_auto": False,      # the name was filled in from the folder, not typed
-    "interval": 2.0,
-    "catch_up": True,
-    "bias": "",
-    "dark": "",
-    "flat": "",
-    "crop_top": 0,
-    "crop_bottom": 0,
-    "crop_left": 0,
-    "crop_right": 0,
-    "hot_pixel": True,
-    "sigma_clip": True,
-    "sigma_clip_kappa": 3.0,
-    "background": True,
-    "auto_wb": True,
-    "narrowband": True,
-    "preview_px": 1600,
-    "share_lan": False,
-    "web_port": 8080,
-    "ws_port": 8081,
-    "open_browser": True,
-    "max_viewers": 16,
-    "osc_debayer": "auto",
-    "source_open": True,       # whether the Source section is expanded
-    "calibration_open": True,  # ... and the Calibration section
-}
-
+from .session import (ACTIVITY_MARKER, DEFAULTS, LIMIT_MARKER, SETTINGS,
+                      VIEWERS_MARKER, add_folder, build_command, child_environment,
+                      lan_address, limit_of, parse_activity, parse_viewers,
+                      split_existing, target_names)
 
 MIN_LOG_PX = 80                   # log that must stay in view beside open sections
 SCREEN_MARGIN_PX = 80             # of the screen: task bar and title bar
-
-VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
-LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
-ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
-
-
-def lan_address() -> str | None:
-    """This computer's address on the local network, or None if it has none."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            # nothing is sent: this only asks which of our addresses would be used
-            s.connect(("10.255.255.255", 1))
-            found = [s.getsockname()[0]]
-    except OSError:
-        found = []
-    if not found or found[0].startswith(("127.", "0.")):
-        try:                          # a network with no route out (a field hotspot)
-            found = socket.gethostbyname_ex(socket.gethostname())[2]
-        except OSError:
-            found = []
-    return next((a for a in found if not a.startswith(("127.", "0.", "169.254."))), None)
-
-
-def parse_activity(line: str) -> str | None:
-    """What the server says it is building ('' = finished), or None if the line
-    isn't about that."""
-    if not line.startswith(ACTIVITY_MARKER.rstrip()):
-        return None
-    return line[len(ACTIVITY_MARKER):].strip()
-
-
-def parse_viewers(line: str) -> int | None:
-    """The browser count from a '@@viewers N' line the server prints, else None."""
-    if not line.startswith(VIEWERS_MARKER):
-        return None
-    try:
-        return max(0, int(line[len(VIEWERS_MARKER):].strip()))
-    except ValueError:
-        return None
-
-
-def _covers(outer: str, inner: str) -> bool:
-    """Is `inner` the same folder as `outer`, or inside it? (A watch already searches
-    subfolders, so listing both would only stack everything twice.)"""
-    try:
-        a, b = Path(outer).resolve(), Path(inner).resolve()
-    except OSError:
-        return False
-    return a == b or a in b.parents
-
-
-def add_folder(folders: list[str], new: str) -> tuple[list[str], str]:
-    """The folder list with `new` added, and a note for the user when that changed
-    more than the obvious: skipped because a listed folder already covers it, or
-    replacing listed folders that lie inside it."""
-    for f in folders:
-        if _covers(f, new):
-            return list(folders), f"Already covered by {f}."
-    inside = [f for f in folders if _covers(new, f)]
-    kept = [f for f in folders if f not in inside]
-    note = (f"Replaced {len(inside)} folder{'s' if len(inside) != 1 else ''} "
-            "that lie inside it." if inside else "")
-    return kept + [new], note
-
-
-def split_existing(folders: list[str]) -> tuple[list[str], list[str]]:
-    """(folders that exist, folders that don't)."""
-    ok = [f for f in folders if Path(f).is_dir()]
-    return ok, [f for f in folders if f not in ok]
 
 
 class Launcher:
@@ -546,10 +448,9 @@ class Launcher:
     def _limit(self) -> int | None:
         """The 'Max browsers' box as a number, or None while it holds nonsense."""
         try:
-            n = int(float(self.v["max_viewers"].get()))
-        except (ValueError, tk.TclError):
+            return limit_of(self.v["max_viewers"].get())
+        except tk.TclError:
             return None
-        return n if 1 <= n <= 500 else None
 
     def _limit_edited(self, *_) -> None:
         # (the box fires on every keystroke: wait until typing pauses)
@@ -598,15 +499,7 @@ class Launcher:
     def _same_target(self, folders: list[str]) -> bool:
         """Everything is aligned to the first frame, so a folder of a different target
         would only be rejected: say so before starting. True = go ahead."""
-        from .fitsframe import guess_object
-        names = {}
-        for f in folders:
-            try:
-                name = guess_object(f)
-            except Exception:
-                name = ""
-            if name:
-                names[f] = name
+        names = target_names(folders)
         if len(set(names.values())) < 2:
             return True
         listing = "\n".join(f"{n}  —  {f}" for f, n in names.items())
@@ -628,48 +521,12 @@ class Launcher:
             return None
         if len(folders) > 1 and not self._same_target(folders):
             return None
-        cmd = [sys.executable, "-m", "livestacker", "--exit-with-launcher", "-v"]
-        for folder in folders:
-            cmd += [f"--{self.v['mode'].get()}", folder]
-        if self.v["mode"].get() == "replay":
-            cmd += ["--interval", self.v["interval"].get()]
-        elif not self.v["catch_up"].get():
-            cmd.append("--no-catch-up")
-        osc = {"full": "bilinear", "half": "superpixel"}.get(self.v["osc_debayer"].get(), "auto")
-        cmd += ["--osc-debayer", osc]
-        limit = self._limit()
-        if limit is None:
-            messagebox.showerror("Livestacker", "Max browsers must be a number from 1 to 500.")
+        values = {k: var.get() for k, var in self.v.items()}
+        try:
+            return build_command(values, folders)
+        except ValueError as exc:
+            messagebox.showerror("Livestacker", str(exc))
             return None
-        cmd += ["--max-viewers", str(limit)]
-        name = self.v["object_name"].get().strip()
-        if name:
-            cmd += ["--object-name", name]
-        for key, flag in (("bias", "--bias"), ("dark", "--dark"), ("flat", "--flat")):
-            val = self.v[key].get().strip()
-            if val:
-                cmd += [flag, val]
-        if not self.v["hot_pixel"].get():
-            cmd.append("--no-hot-pixel")
-        if not self.v["sigma_clip"].get():
-            cmd.append("--no-sigma-clip")
-        else:
-            cmd += ["--sigma-clip-kappa", self.v["sigma_clip_kappa"].get()]
-        if not self.v["background"].get():
-            cmd.append("--no-background")
-        if not self.v["auto_wb"].get():
-            cmd.append("--no-auto-wb")
-        if not self.v["narrowband"].get():
-            cmd.append("--no-narrowband")
-        cmd += ["--preview-px", self.v["preview_px"].get()]
-        for edge in ("top", "bottom", "left", "right"):
-            val = str(self.v[f"crop_{edge}"].get()).strip()
-            if val and val not in ("0", "0.0"):
-                cmd += [f"--crop-{edge}", val]
-        cmd += ["--host", "0.0.0.0" if self.v["share_lan"].get() else "127.0.0.1"]
-        cmd += ["--web-port", self.v["web_port"].get(),
-                "--ws-port", self.v["ws_port"].get()]
-        return cmd
 
     def _start(self) -> None:
         cmd = self._command()
@@ -689,13 +546,7 @@ class Launcher:
         if sys.platform == "win32":
             flags = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
         # handed over in the environment, so it never appears in the command line
-        env = os.environ.copy()
-        env.pop("LIVESTACK_PASSWORD", None)
-        if self.password.get():
-            env["LIVESTACK_PASSWORD"] = self.password.get()
-        env.pop("LIVESTACK_HOST_PASSWORD", None)
-        if self.host_password.get():
-            env["LIVESTACK_HOST_PASSWORD"] = self.host_password.get()
+        env = child_environment(os.environ, self.password.get(), self.host_password.get())
         try:
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE,      # held open: its closing tells the

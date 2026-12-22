@@ -1,5 +1,7 @@
 """Command-line entry point.
 
+    python -m livestacker                      (the launcher window)
+    python -m livestacker --control            (the web control page)
     python -m livestacker --watch  "/path/to/capture/folder"
     python -m livestacker --watch  "/drive1/night1" --watch "/drive2/night2"
     python -m livestacker --replay "/path/to/old/session" --interval 1.5
@@ -162,6 +164,10 @@ def main(argv: list[str] | None = None) -> int:
         # no arguments -> open the launcher window
         from .launcher import run as run_launcher
         return run_launcher()
+    if "--control" in argv:
+        # the web control page instead: it takes its own few options
+        from .control import main as run_control
+        return run_control([a for a in argv if a != "--control"])
 
     args = build_parser().parse_args(argv)
 

@@ -33,6 +33,33 @@ after pulling new code.
 Double-click **`Livestacker.command`** (macOS) or **`livestack.bat`** (Windows)
 — pick the folder and options, press Start. Choices are remembered.
 
+### Web control page (phones, tablets, headless computers)
+
+The same options and *Start* / *Stop*, in a browser. On the computer that does
+the stacking, double-click **`Control.command`** (macOS) or **`control.bat`**
+(Windows), or run `python -m livestacker --control`, and leave it running.
+
+1. The page opens on that computer. Set a **control password** there.
+2. From a phone on the same network, open `http://<computer's address>:8090/`
+   (the console prints it) and sign in.
+3. Tick **Share on local network** under *Sharing and passwords* so phones can
+   open the viewing page as well.
+
+On Windows, allow Python through the firewall on **private** networks when asked.
+
+- **Folders** are listed by the computer. From another device you can pick only
+  inside your home folder, folders already chosen, and any added with
+  `--browse-root DIR` (remembered). At the computer you can pick anything.
+- **Local network only.** It has its own port and password, and refuses public
+  addresses and names, so don't put a tunnel in front of it. It is plain http:
+  use a network you trust.
+- **Forgot the password?** Delete `control.json` and set it again at the computer.
+- The viewing page's viewer and host passwords are held in memory, so set them
+  again after the control service restarts.
+- It shares its settings with the launcher window: use one or the other at a time.
+- Stopping the control service stops the stacker with it. It does not yet start
+  by itself at sign-in.
+
 ### Command line
 
 ```bash

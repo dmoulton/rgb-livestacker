@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebStacker control</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #151922; --line: #262c3a; --text: #dfe4ee;
+    --dim: #8a93a6; --accent: #5aa9ff; --bad: #ff6b6b; --good: #59d98b;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0 auto; max-width: 640px; padding: 12px 12px 48px;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 18px; margin: 4px 0 12px; }
+  h2, summary { font-size: 12px; text-transform: uppercase; letter-spacing: .8px;
+                color: var(--dim); font-weight: 600; }
+  h2 { margin: 0 0 10px; }
+  summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; width: 1.3em; }
+  details[open] > summary::before { content: "▾"; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 14px; margin-bottom: 12px; }
+  details.card { padding: 4px 14px; }
+  details.card[open] { padding-bottom: 14px; }
+  button, a.btn, select, input[type=text], input[type=password], input[type=number] {
+    min-height: 44px; border-radius: 6px; font: inherit; font-size: 16px;
+    border: 1px solid var(--line); background: #1e2430; color: var(--text);
+  }
+  button, a.btn { padding: 8px 14px; cursor: pointer; text-decoration: none;
+                  display: inline-flex; align-items: center; justify-content: center;
+                  touch-action: manipulation; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: #07111f; border: 0; font-weight: 600; }
+  input[type=text], input[type=password], input[type=number], select {
+    padding: 8px 10px; background: var(--bg); min-width: 0; }
+  input[type=number] { width: 6.5em; }
+  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; flex: none;
+                                           accent-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  .row > .grow { flex: 1; min-width: 0; }
+  .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  label.field { display: block; margin: 10px 0 4px; color: var(--dim); font-size: 13px; }
+  input.wide { width: 100%; }
+  .dim { color: var(--dim); font-size: 13px; }
+  .path { overflow-wrap: anywhere; }
+  .bad { color: var(--bad); }
+  #state { font-size: 20px; font-weight: 600; }
+  #state.on { color: var(--good); }
+  #run .row .primary, #run .row #stop { flex: 1; }
+  #confirm { border: 1px solid #8a6a1f; background: #2a2212; color: #f0c060;
+             border-radius: 6px; padding: 10px; margin: 8px 0; }
+  #confirm-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 8px; }
+  #restart { color: #f0c060; font-size: 13px; }
+  #log { height: 320px; overflow: auto; background: var(--bg); border-radius: 6px;
+         padding: 8px; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace;
+         white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  #log .warn { color: #f0c060; }
+  #msg { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 616px;
+         margin: 0 auto; padding: 10px 14px; border-radius: 8px; z-index: 30;
+         background: #3a1f24; border: 1px solid var(--bad); }
+  #msg.note { background: #12233a; border-color: #2c5580; }
+  #browser { position: fixed; inset: 0; z-index: 20; background: var(--bg);
+             display: flex; flex-direction: column; padding: 12px; gap: 8px;
+             max-width: 640px; margin: 0 auto; }
+  #entries { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  #entries button { width: 100%; justify-content: flex-start; border: 0; border-radius: 0;
+                    border-bottom: 1px solid var(--line); background: transparent;
+                    text-align: left; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>WebStacker control</h1>
+    <span class="dim" id="conn"></span>
+  </header>
+
+  <form class="card" id="gate" hidden>
+    <h2 id="gate-title">Sign in</h2>
+    <p class="dim" id="gate-help"></p>
+    <div class="row">
+      <input class="grow" type="password" id="gate-pw" aria-label="Control password"
+             placeholder="Control password">
+      <button type="button" data-reveal="gate-pw">Show</button>
+    </div>
+    <div class="row"><button type="submit" class="primary grow" id="gate-go">Sign in</button></div>
+  </form>
+
+  <main id="app" hidden>
+    <section class="card" id="run">
+      <div id="state">Stopped</div>
+      <div class="dim" id="detail"></div>
+      <div class="row">
+        <button type="button" class="primary" id="start">Start</button>
+        <button type="button" id="stop">Stop</button>
+      </div>
+      <div id="confirm" hidden>
+        <p id="confirm-text"></p>
+        <div class="row">
+          <button type="button" id="confirm-yes">Start anyway</button>
+          <button type="button" id="confirm-no">Cancel</button>
+        </div>
+      </div>
+      <div id="restart" hidden>Changes apply at the next Start.</div>
+      <div class="row"><a class="btn grow" id="view" target="_blank" rel="noopener">Open the viewing page</a></div>
+      <div class="dim path" id="address"></div>
+    </section>
+
+    <section class="card">
+      <h2>Source</h2>
+      <div class="row">
+        <label class="check"><input type="radio" name="mode" value="watch"> Watch a live folder</label>
+        <label class="check"><input type="radio" name="mode" value="replay"> Replay a session</label>
+      </div>
+      <div id="folders"></div>
+      <div class="row"><button type="button" id="add-folder" class="grow">Add a folder…</button></div>
+      <label class="field" for="object_name">Object name</label>
+      <input class="wide" type="text" id="object_name" data-key="object_name" maxlength="120">
+      <label class="check" id="catch-up-row">
+        <input type="checkbox" data-key="catch_up"> Also stack subs already in the folder</label>
+      <div class="row" id="interval-row">
+        <span class="grow">Replay: seconds per frame</span>
+        <input type="number" data-key="interval" min="0.1" max="30" step="0.1">
+      </div>
+    </section>
+
+    <details class="card">
+      <summary>Calibration</summary>
+      <div id="calibration"></div>
+      <label class="field">Trim pixels off every frame</label>
+      <div class="row">
+        <label>top <input type="number" data-key="crop_top" min="0" max="500"></label>
+        <label>bottom <input type="number" data-key="crop_bottom" min="0" max="500"></label>
+        <label>left <input type="number" data-key="crop_left" min="0" max="500"></label>
+        <label>right <input type="number" data-key="crop_right" min="0" max="500"></label>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary>Processing</summary>
+      <label class="check"><input type="checkbox" data-key="hot_pixel"> Hot-pixel fix</label>
+      <label class="check"><input type="checkbox" data-key="sigma_clip"> Sigma-clip (trails, cosmic rays)</label>
+      <div class="row">
+        <span class="grow">Sigma-clip strength (kappa)</span>
+        <input type="number" data-key="sigma_clip_kappa" min="1" max="10" step="0.1">
+      </div>
+      <label class="check"><input type="checkbox" data-key="background"> Background removal</label>
+      <label class="check"><input type="checkbox" data-key="auto_wb"> Auto white balance</label>
+      <label class="check"><input type="checkbox" data-key="narrowband"> Narrowband</label>
+      <div class="row">
+        <span class="grow">Colour camera resolution</span>
+        <select data-key="osc_debayer" aria-label="Colour camera resolution">
+          <option value="auto">auto</option><option value="full">full</option>
+          <option value="half">half</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="grow">Preview size (pixels)</span>
+        <input type="number" data-key="preview_px" min="400" max="8000" step="100">
+      </div>
+    </details>
+
+    <details class="card">
+      <summary>Sharing and passwords</summary>
+      <label class="check"><input type="checkbox" data-key="share_lan"> Share on local network</label>
+      <div class="row">
+        <span class="grow">Most browsers at once</span>
+        <input type="number" data-key="max_viewers" min="1" max="500">
+      </div>
+      <div id="passwords"></div>
+      <p class="dim">The viewing page's passwords are not saved: set them again after the
+        control service restarts. They take effect at the next Start.</p>
+    </details>
+
+    <details class="card" id="log-card">
+      <summary>Log</summary>
+      <pre id="log"></pre>
+    </details>
+
+    <button type="button" id="signout">Sign out</button>
+  </main>
+
+  <div id="browser" role="dialog" aria-label="Choose a folder" hidden>
+    <div class="row">
+      <strong class="grow" id="browser-title"></strong>
+      <button type="button" id="browser-close">Close</button>
+    </div>
+    <div class="path dim" id="here"></div>
+    <div class="row">
+      <button type="button" id="up">↑ Up</button>
+      <input class="grow" type="text" id="typed" placeholder="or type a path" aria-label="Path"
+             autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button type="button" id="go">Go</button>
+    </div>
+    <div id="entries"></div>
+    <div class="row">
+      <span class="grow dim" id="images"></span>
+      <button type="button" class="primary" id="choose">Use this folder</button>
+    </div>
+  </div>
+
+  <div id="msg" role="alert" hidden></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const settingInputs = [...document.querySelectorAll("[data-key]")];
+
+// everything built from server text goes in as text, never markup
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+let msgTimer;
+function say(text, note) {
+  $("msg").textContent = text;
+  $("msg").className = note ? "note" : "";
+  $("msg").hidden = !text;
+  clearTimeout(msgTimer);
+  if (text) msgTimer = setTimeout(() => { $("msg").hidden = true; }, 6000);
+}
+$("msg").addEventListener("click", () => say(""));
+
+async function call(path, body) {
+  const res = await fetch(path, body === undefined ? { cache: "no-store" } : {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (res.status === 401) showGate();
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+// a change the user made: report trouble, and show what the server now has
+async function change(path, body) {
+  try {
+    const data = await call(path, body);
+    if (data.note) say(data.note, true);
+    return data;
+  } catch (e) {
+    say(e.message === "Failed to fetch" ? "Couldn’t reach the computer." : e.message);
+    return null;
+  } finally {
+    poll();
+  }
+}
+
+/* ---- signing in ---------------------------------------------------------- */
+let setup = false;
+async function showGate() {
+  $("app").hidden = true;
+  $("browser").hidden = true;
+  let me;
+  try { me = await (await fetch("/api/me", { cache: "no-store" })).json(); }
+  catch (_) { $("conn").textContent = "not reachable"; setTimeout(showGate, 2000); return; }
+  $("conn").textContent = "";
+  if (me.signed_in) { showApp(); return; }
+  setup = !me.configured;
+  $("gate").hidden = false;
+  $("gate-title").textContent = setup ? "Set a control password" : "Sign in";
+  const elsewhere = setup && !me.local;
+  $("gate-help").textContent = elsewhere
+    ? "First set a password at the computer itself: open this page there as http://localhost."
+    : setup ? "Anyone with this password can start and stop the stacker from your network." : "";
+  for (const node of $("gate").querySelectorAll(".row")) node.hidden = elsewhere;
+  $("gate-go").textContent = setup ? "Set password" : "Sign in";
+  $("gate-pw").autocomplete = setup ? "new-password" : "current-password";
+}
+$("gate").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await call(setup ? "/api/setup" : "/api/login", { password: $("gate-pw").value });
+    $("gate-pw").value = "";
+    say("");
+    showApp();
+  } catch (err) { say(err.message); }
+});
+document.addEventListener("click", (e) => {
+  const id = e.target.dataset && e.target.dataset.reveal;
+  if (!id) return;
+  const show = $(id).type === "password";
+  $(id).type = show ? "text" : "password";
+  e.target.textContent = show ? "Hide" : "Show";
+});
+$("signout").addEventListener("click", async () => {
+  try { await call("/api/logout", {}); } catch (_) {}
+  showGate();
+});
+
+function showApp() {
+  $("gate").hidden = true;
+  $("app").hidden = false;
+  since = 0;
+  $("log").replaceChildren();
+  poll();
+}
+
+/* ---- settings ------------------------------------------------------------ */
+for (const input of settingInputs) {
+  input.addEventListener("change", () => {
+    const value = input.type === "checkbox" ? input.checked : input.value;
+    change("/api/settings", { [input.dataset.key]: value });
+  });
+}
+for (const radio of document.getElementsByName("mode")) {
+  radio.addEventListener("change", () => change("/api/settings", { mode: radio.value }));
+}
+
+// master bias / dark / flat
+const CAL = [["bias", "Master bias"], ["dark", "Master dark"], ["flat", "Master flat"]];
+for (const [key, title] of CAL) {
+  $("calibration").append(
+    el("label", { className: "field" }, title),
+    el("div", { className: "path", id: `${key}-path` }),
+    el("div", { className: "row" },
+      el("button", { type: "button", onclick: () => openBrowser(key) }, "Choose…"),
+      el("button", { type: "button", id: `${key}-clear`,
+                     onclick: () => change("/api/settings", { [key]: "" }) }, "Clear")));
+}
+
+// the viewing page's two passwords: sent when changed, never sent back
+const PASSWORDS = [["viewer", "Viewer password (to watch)"], ["host", "Host password"]];
+for (const [who, title] of PASSWORDS) {
+  const input = el("input", { type: "password", id: `${who}-pw`, className: "grow",
+                              autocomplete: "new-password" });
+  input.setAttribute("aria-label", title);
+  input.addEventListener("change", async () => {
+    if (!input.value) return;
+    if (await change("/api/passwords", { [who]: input.value })) input.value = "";
+  });
+  const reveal = el("button", { type: "button" }, "Show");
+  reveal.dataset.reveal = input.id;
+  $("passwords").append(
+    el("label", { className: "field" }, title),
+    el("div", { className: "row" }, input, reveal,
+      el("button", { type: "button", id: `${who}-remove`,
+                     onclick: () => change("/api/passwords", { [who]: "" }) }, "Remove")));
+}
+
+/* ---- start / stop -------------------------------------------------------- */
+async function start(force) {
+  $("confirm").hidden = true;
+  $("start").disabled = true;
+  if (!force) $("log").replaceChildren();
+  const data = await change("/api/start", { force });
+  if (data && data.confirm) {
+    $("confirm-text").textContent = data.confirm;
+    $("confirm").hidden = false;
+  }
+}
+$("start").addEventListener("click", () => start(false));
+$("confirm-yes").addEventListener("click", () => start(true));
+$("confirm-no").addEventListener("click", () => { $("confirm").hidden = true; });
+$("stop").addEventListener("click", () => change("/api/stop", {}));
+
+/* ---- keeping up to date -------------------------------------------------- */
+let since = 0, pollTimer, polling = false, again = false, shownFolders = "";
+function render(s) {
+  const busy = s.running && s.activity;
+  $("state").textContent = busy ? `⏳ ${s.activity}…`
+    : s.running ? "Running" : s.exit_code ? `Stopped with an error (${s.exit_code})` : "Stopped";
+  $("state").className = s.running ? "on" : s.exit_code ? "bad" : "";
+  $("detail").textContent = s.running
+    ? `${s.viewers} of ${s.max_viewers} browsers connected`
+    : s.exit_code ? "The log below says why." : "";
+  if (s.exit_code && !s.running) $("log-card").open = true;
+  $("start").disabled = s.running;
+  $("stop").disabled = !s.running;
+  if (s.running) $("confirm").hidden = true;
+  $("restart").hidden = !s.restart_needed;
+
+  const here = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  $("view").hidden = !s.running || !(s.shared || here);
+  $("view").href = `http://${location.hostname}:${s.web_port}/`;
+  $("address").textContent = s.address ? `For others to watch: ${s.address}`
+    : s.shared ? "No network found." : "Sharing is off: only the computer itself can watch.";
+
+  const v = s.settings;
+  for (const input of settingInputs) {
+    if (input === document.activeElement && input.type !== "checkbox") continue;
+    if (input.type === "checkbox") input.checked = v[input.dataset.key];
+    else input.value = v[input.dataset.key];
+  }
+  for (const radio of document.getElementsByName("mode")) radio.checked = radio.value === v.mode;
+  $("interval-row").hidden = v.mode !== "replay";
+  $("catch-up-row").hidden = v.mode === "replay";
+
+  for (const [key] of CAL) {
+    $(`${key}-path`).textContent = v[key] || "none";
+    $(`${key}-path`).classList.toggle("dim", !v[key]);
+    $(`${key}-clear`).hidden = !v[key];
+  }
+  for (const [who] of PASSWORDS) {
+    const set = s[`${who}_password`];
+    $(`${who}-pw`).placeholder = set ? "set — type to change" : "none";
+    $(`${who}-remove`).hidden = !set;
+  }
+
+  // rebuilt only when it changes, so a tap isn't lost under a refresh
+  const folders = JSON.stringify(s.folders);
+  if (folders !== shownFolders) {
+    shownFolders = folders;
+    $("folders").replaceChildren(...(s.folders.length ? s.folders.map((f) =>
+      el("div", { className: "row" },
+        el("span", { className: "grow path" + (f.exists ? "" : " bad") },
+           f.path + (f.exists ? "" : " (not found)")),
+        el("button", { type: "button",
+                       onclick: () => change("/api/folders", { remove: f.path }) }, "Remove")))
+      : [el("div", { className: "dim" }, "No folder chosen yet.")]));
+  }
+
+  if (s.log.length) {
+    const box = $("log");
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
+    for (const line of s.log) {
+      const warn = line.includes(" WARNING ") || line.startsWith("error:");
+      box.append(el("div", { className: warn ? "warn" : "" }, line));
+    }
+    while (box.childElementCount > 1000) box.firstChild.remove();
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  }
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if ($("app").hidden) return;
+  if (polling) { again = true; return; }
+  polling = true;
+  try {
+    const s = await call(`/api/state?since=${since}`);
+    if (s.seq < since) { since = 0; $("log").replaceChildren(); again = true; }
+    else { since = s.seq; render(s); }
+    $("conn").textContent = "";
+  } catch (_) {
+    $("conn").textContent = "not reachable";
+  }
+  polling = false;
+  if (again) { again = false; poll(); return; }
+  if (!document.hidden) pollTimer = setTimeout(poll, 1500);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+/* ---- choosing folders ----------------------------------------------------
+   A browser can't show the computer's own folder dialog, so the computer lists
+   them. `target` is "folder" (a capture folder) or "bias" / "dark" / "flat". */
+let target = "folder", listing = null;
+function openBrowser(what) {
+  target = what;
+  $("browser-title").textContent = what === "folder"
+    ? "Add a capture folder" : `Master ${what}: a folder or a file`;
+  $("browser").hidden = false;
+  $("typed").value = "";
+  look("");
+}
+async function look(path) {
+  try {
+    listing = await call(`/api/browse?path=${encodeURIComponent(path)}`);
+  } catch (e) { say(e.message); return; }
+  $("here").textContent = listing.path || "Where to look";
+  $("up").disabled = listing.parent === null;
+  $("choose").disabled = !listing.path;
+  $("images").textContent = listing.path
+    ? `${listing.images} image file${listing.images === 1 ? "" : "s"} here` : "";
+  const rows = listing.dirs.map((d) =>
+    el("button", { type: "button", onclick: () => look(d.path) }, "📁 " + d.name));
+  if (target !== "folder") {
+    rows.push(...listing.files.map((f) =>
+      el("button", { type: "button", onclick: () => choose(f.path) }, f.name)));
+  }
+  $("entries").replaceChildren(...(rows.length ? rows
+    : [el("div", { className: "dim row" }, "No folders in here.")]));
+  $("entries").scrollTop = 0;
+}
+async function choose(path) {
+  const done = target === "folder"
+    ? await change("/api/folders", { add: path })
+    : await change("/api/settings", { [target]: path });
+  if (done) $("browser").hidden = true;
+}
+$("add-folder").addEventListener("click", () => openBrowser("folder"));
+$("browser-close").addEventListener("click", () => { $("browser").hidden = true; });
+$("up").addEventListener("click", () => look(listing.parent));
+$("go").addEventListener("click", () => look($("typed").value.trim()));
+$("typed").addEventListener("keydown", (e) => { if (e.key === "Enter") $("go").click(); });
+$("choose").addEventListener("click", () => choose(listing.path));
+
+showGate();
+</script>
+</body>
+</html>
