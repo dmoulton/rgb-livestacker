@@ -327,11 +327,23 @@ class LiveStacker:
             self._host_sessions = {
                 t: e for t, e in self._host_sessions.items() if e > now}
             self._host_sessions[token] = now + SESSION_HOURS * 3600
+        self._broadcast_status()          # everyone else hides "Host sign in"
+        if self._loop is not None:        # ... and shows it again when this expires
+            self._threadsafe(self._loop.call_later, SESSION_HOURS * 3600 + 1,
+                             self._broadcast_status)
         return token
 
     def end_host_session(self, token: str | None) -> None:
         with self._auth_lock:
-            self._host_sessions.pop(token or "", None)
+            ended = self._host_sessions.pop(token or "", None) is not None
+        if ended:
+            self._broadcast_status()
+
+    def host_signed_in(self) -> bool:
+        """Is anyone the host, whether or not their browser is open right now?"""
+        now = time.time()
+        with self._auth_lock:
+            return any(expiry > now for expiry in self._host_sessions.values())
 
     def is_host(self, token: str | None) -> bool:
         if not self.host_password or not token:
@@ -396,6 +408,7 @@ class LiveStacker:
         return json.dumps({**self.pipeline.status(), "auth": bool(self.password),
                            "activity": self.activity,
                            "host_enabled": bool(self.host_password),
+                           "host_signed_in": self.host_signed_in(),
                            "host_view": _view_of(view) if view else None})
 
     def _set_host_view(self, params: StretchParams) -> None:
@@ -786,6 +799,7 @@ class LiveStacker:
                         return
                     result = stacker.check_host(password)
                     if result == "host":
+                        stacker.end_host_session(self._host_token())
                         self._empty(204, cookies=(self._cookie(
                             stacker.new_host_session(), life, HOST_COOKIE),))
                     else:
@@ -796,6 +810,7 @@ class LiveStacker:
                 if result in ("ok", "host"):
                     cookies = [self._cookie(stacker.new_session(), life)]
                     if result == "host":
+                        stacker.end_host_session(self._host_token())
                         cookies.append(self._cookie(
                             stacker.new_host_session(), life, HOST_COOKIE))
                     self._empty(303, cookies=tuple(cookies), Location="/")

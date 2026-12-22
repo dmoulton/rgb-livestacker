@@ -380,7 +380,7 @@ const SETTINGS_KEY = "ls.display";
 /* The host is whoever signed in with the host password. The server says what
    their settings are; this browser only takes them on when asked, apart from a
    first visit, when it has none of its own to keep. */
-let hostView = null, hostEnabled = false, isHost = false;
+let hostView = null, hostEnabled = false, hostSignedIn = false, isHost = false;
 let firstVisit = false;
 try { firstVisit = localStorage.getItem(SETTINGS_KEY) === null; } catch (_) {}
 
@@ -481,8 +481,10 @@ function renderHost() {
     $("host-get").textContent = same ? "Showing host’s view" : "Get host’s view";
   }
   $("host-note").hidden = !isHost;
-  if (isHost || !hostEnabled) $("host-form").hidden = true;
-  $("host-signin").hidden = !hostEnabled || isHost || !$("host-form").hidden;
+  // only offered while nobody is the host
+  const offer = hostEnabled && !hostSignedIn && !isHost;
+  if (!offer) $("host-form").hidden = true;
+  $("host-signin").hidden = !offer || !$("host-form").hidden;
   $("host-signout").hidden = !isHost;
 }
 
@@ -633,6 +635,7 @@ function renderStatus(s) {
   // when Auto is on, the sliders show the numbers this browser's view uses
   autoStats = s.auto_stats || null;
   hostEnabled = !!s.host_enabled;
+  hostSignedIn = !!s.host_signed_in;
   hostView = s.host_view || null;
   if (firstVisit) {          // no settings of its own yet: start on the host's
     firstVisit = false;

@@ -78,12 +78,14 @@ shows the address to type, beside Start and Stop. Use that number rather than a
 
 **Host view (optional).** Type a *Host password* into the launcher (or set
 `LIVESTACK_HOST_PASSWORD`). Use **Host sign in** at the bottom of the web page,
-from any device, and you are the host. Every other browser then has a **Get
+from any device, and you are the host. The button is hidden from everyone else
+until you sign out (or 24 hours pass, or the stacker restarts), so sign out
+before moving to another device. Every other browser then has a **Get
 host's view** button that copies your display settings as they are at that
 moment; nothing changes on their screen unless they press it, except that a
 first-time visitor starts on your view. It reads **Showing host's view** while
 the two match. Zoom and position are never copied. If you are signed in on two
-devices, the one you changed last wins. The host password must differ from the
+devices (possible from the login page), the one you changed last wins. The host password must differ from the
 viewer password; on the login page it lets you in and makes you host in one go.
 Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
 a while (without affecting viewers), so sign in before sharing a public link.

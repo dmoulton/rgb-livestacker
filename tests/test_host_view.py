@@ -157,3 +157,32 @@ def test_the_login_page_takes_the_host_password_too():
     assert reply.status == 303 and len(cookies) == 2
     conn.close()
     assert _Browser(web, "; ".join(cookies)).host
+
+
+def test_everyone_is_told_whether_there_is_a_host():
+    stacker, web = _server()
+    viewer = _Browser(web)
+    assert viewer.status["host_signed_in"] is False
+
+    first = _host_cookie(web)
+    assert viewer.next("status")["host_signed_in"] is True
+    assert _Browser(web).status["host_signed_in"] is True      # late joiners too
+
+    again = _post(web, "/host", "boss", cookie=first)[1].split(";")[0]
+    token = lambda cookie: cookie.split("=", 1)[1]
+    assert not stacker.is_host(token(first)) and stacker.is_host(token(again))  # replaced
+    _post(web, "/host/logout", cookie=again)
+    _wait(lambda: not stacker.host_signed_in())
+    for _ in range(5):                         # (the replacing sent a status or two)
+        if viewer.next("status")["host_signed_in"] is False:
+            break
+    else:
+        raise AssertionError("never told the host had gone")
+
+
+def test_an_expired_sign_in_no_longer_counts():
+    stacker, _ = _server()
+    token = stacker.new_host_session()
+    assert stacker.host_signed_in()
+    stacker._host_sessions[token] = time.time() - 1
+    assert not stacker.host_signed_in()
