@@ -56,6 +56,9 @@ DEFAULTS = {
 }
 
 
+MIN_LOG_PX = 80                   # log that must stay in view beside open sections
+SCREEN_MARGIN_PX = 80             # of the screen: task bar and title bar
+
 VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
 LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
 ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
@@ -343,10 +346,11 @@ class Launcher:
         # time then gives its space to the log, rather than shrinking the window
         self.root.update_idletasks()
         self.root.geometry(f"{max(self.root.winfo_reqwidth(), 960)}x"
-                           f"{self.root.winfo_reqheight()}")
+                           f"{min(self.root.winfo_reqheight(), self._room())}")
         for key in self._section_rows:
             if not self.v[f"{key}_open"].get():
                 self._set_open(key, False)
+        self._make_room(keep="source")
 
     # -- collapsible sections -----------------------------------------
 
@@ -364,7 +368,29 @@ class Launcher:
         label.configure(text=f"▾ {title}")
 
     def _toggle_section(self, key: str) -> None:
-        self._set_open(key, not self.v[f"{key}_open"].get())
+        opened = not self.v[f"{key}_open"].get()
+        self._set_open(key, opened)
+        if opened:
+            self._make_room(keep=key)
+
+    def _room(self) -> int:
+        """How tall the window is, or (before it is shown) can be on this screen."""
+        limit = min(self.root.wm_maxsize()[1],
+                    self.root.winfo_screenheight() - SCREEN_MARGIN_PX)
+        height = self.root.winfo_height()
+        return min(height, limit) if height > 1 else limit
+
+    def _make_room(self, keep: str) -> None:
+        """On a short screen the sections don't both fit, and the Start row would
+        be pushed off the bottom: fold the one that isn't `keep`."""
+        if not all(self.v[f"{key}_open"].get() for key in self._section_rows):
+            return
+        self.root.update_idletasks()
+        needed = self.root.winfo_reqheight() - self.log.winfo_reqheight() + MIN_LOG_PX
+        if needed > self._room():
+            for key in self._section_rows:
+                if key != keep:
+                    self._set_open(key, False)
 
     def _set_open(self, key: str, opened: bool) -> None:
         """Show or hide a section's rows. The window keeps its size, so the log row

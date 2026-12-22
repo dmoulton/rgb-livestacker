@@ -69,6 +69,9 @@ cursor, `+` / `-` zoom, `1` is 100%, `0` is Fit, and double-click toggles
 between them. The browser is sent the full-resolution image automatically once
 you zoom past what the downscaled preview can show.
 
+**Short screens.** The launcher's *Source* and *Calibration* sections fold away.
+Where both don't fit, opening one folds the other, so *Start* stays in view.
+
 **Phones and other computers.** Tick *Share on local network* and the launcher
 shows the address to type, beside Start and Stop. Use that number rather than a
 `.local` name, which many Android phones can't look up.

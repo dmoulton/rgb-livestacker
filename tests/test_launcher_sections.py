@@ -11,6 +11,8 @@ tk = pytest.importorskip("tkinter")
 def launcher_window(tmp_path, monkeypatch):
     import livestacker.launcher as launcher
     monkeypatch.setattr(launcher, "SETTINGS", tmp_path / "settings.json")
+    # as on a tall screen, whatever this one is (short screens: the last test)
+    monkeypatch.setattr(launcher.Launcher, "_room", lambda self: 10_000)
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -31,6 +33,8 @@ def test_collapsing_gives_the_space_to_the_log_and_expanding_takes_it_back(launc
     launcher, root = launcher_window
     L = launcher.Launcher(root)
     root.update()
+    if root.winfo_reqheight() > root.wm_maxsize()[1]:
+        pytest.skip("screen too short to show both sections at once")
     window, log0, widgets0 = root.winfo_height(), L.log.winfo_height(), _grid_count(L)
 
     L._toggle_section("source")
@@ -93,3 +97,20 @@ def test_collapsed_state_is_remembered_and_the_window_still_opens_full_height(la
         assert root2.winfo_height() == full_height                              # not shrunk to fit
     finally:
         root2.destroy()
+
+
+def test_on_a_short_screen_opening_one_section_folds_the_other(launcher_window, monkeypatch):
+    launcher, root = launcher_window
+    monkeypatch.setattr(launcher.Launcher, "_room", lambda self: 300)
+    L = launcher.Launcher(root)
+
+    def opened():
+        return [k for k in ("source", "calibration") if L.v[f"{k}_open"].get()]
+
+    assert opened() == ["source"]                 # both were saved open: one folds
+    L._toggle_section("calibration")
+    assert opened() == ["calibration"]
+    L._toggle_section("source")
+    assert opened() == ["source"]
+    L._toggle_section("source")
+    assert opened() == []                         # folding never opens the other
