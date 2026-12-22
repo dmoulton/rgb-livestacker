@@ -120,6 +120,7 @@ class Launcher:
         # not in self.v: that is what gets saved to disk, and a password should
         # not be written there — it is asked for again at each launch
         self.password = tk.StringVar()
+        self.host_password = tk.StringVar()
         self.v = {k: tk.StringVar(value=str(v)) if not isinstance(v, bool)
                   else tk.BooleanVar(value=v) for k, v in DEFAULTS.items()}
         self.folders: list[str] = []             # the capture folders (see _load)
@@ -263,6 +264,14 @@ class Launcher:
         ttk.Entry(pw, textvariable=self.password, width=24).pack(
             side="left", padx=8)
         ttk.Label(pw, text="optional: browsers must enter it. Not saved.",
+                  foreground="#888").pack(side="left")
+
+        hpw = ttk.Frame(frm)
+        hpw.grid(row=r, column=0, columnspan=3, sticky="ew", **pad); r += 1
+        ttk.Label(hpw, text="Host password").pack(side="left")
+        ttk.Entry(hpw, textvariable=self.host_password, width=24).pack(
+            side="left", padx=8)
+        ttk.Label(hpw, text="optional: lets viewers copy your settings. Not saved.",
                   foreground="#888").pack(side="left")
 
         net = ttk.Frame(frm)
@@ -593,6 +602,10 @@ class Launcher:
         cmd = self._command()
         if not cmd:
             return
+        if self.host_password.get() and self.host_password.get() == self.password.get():
+            messagebox.showerror("Livestacker", "The host password must differ from the "
+                                 "viewer password, or every viewer would be the host.")
+            return
         self._save()
         self.log["state"] = "normal"
         self.log.delete("1.0", "end")
@@ -607,6 +620,9 @@ class Launcher:
         env.pop("LIVESTACK_PASSWORD", None)
         if self.password.get():
             env["LIVESTACK_PASSWORD"] = self.password.get()
+        env.pop("LIVESTACK_HOST_PASSWORD", None)
+        if self.host_password.get():
+            env["LIVESTACK_HOST_PASSWORD"] = self.host_password.get()
         try:
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE,      # held open: its closing tells the

@@ -72,7 +72,19 @@
     margin: 0 0 6px; overflow-wrap: anywhere;
   }
   .sub { color: var(--dim); font-size: 12px; margin: 18px 0 0; overflow-wrap: anywhere; }
-  #signout { margin-top: 14px; }
+  #signout, #host-signin, #host-signout { margin-top: 14px; }
+  #hostbar { margin-top: 12px; }
+  #host-get { width: 100%; }
+  #host-get:disabled { opacity: .6; cursor: default; border-color: var(--line); }
+  #host-note { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+  #host-form { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  #host-pw {                       /* 16px: smaller makes iPhones zoom in on it */
+    flex: 1; min-width: 0; padding: 7px 10px; border-radius: 4px; font: inherit;
+    font-size: 16px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line);
+  }
+  #host-msg { flex-basis: 100%; font-size: 12px; color: #ff6b6b; }
+  #host-msg:empty { display: none; }
   #activity {                      /* building a master: why nothing is moving yet */
     margin: 8px 0 0; padding: 8px 10px; border: 1px solid #2c5580; border-radius: 6px;
     background: #12233a; color: #9fccff; font-size: 12px;
@@ -212,6 +224,11 @@
     <div id="activity" hidden></div>
     <div id="cal-warn" hidden></div>
 
+    <div id="hostbar" hidden>
+      <button type="button" id="host-get">Get host’s view</button>
+    </div>
+    <div id="host-note" hidden>You are the host. Viewers can copy your settings.</div>
+
     <h2>Display stretch (linked)</h2>
     <div class="row">
       <input type="checkbox" id="auto" checked>
@@ -275,6 +292,16 @@
     </details>
 
     <div class="sub" id="ref">no reference yet</div>
+    <button type="button" id="host-signin" hidden>Host sign in</button>
+    <form id="host-form" hidden>
+      <input type="password" id="host-pw" placeholder="Host password"
+             aria-label="Host password" autocomplete="current-password">
+      <button type="button" id="host-reveal" aria-pressed="false">Show</button>
+      <button type="submit">Sign in</button>
+      <button type="button" id="host-cancel">Cancel</button>
+      <div id="host-msg" role="alert"></div>
+    </form>
+    <button type="button" id="host-signout" hidden>Host sign out</button>
     <button type="button" id="signout" hidden>Sign out</button>
   </aside>
 
@@ -350,6 +377,13 @@ function currentParams() {
    preview with them — another browser's sliders never touch this picture. */
 const SETTINGS_KEY = "ls.display";
 
+/* The host is whoever signed in with the host password. The server says what
+   their settings are; this browser only takes them on when asked, apart from a
+   first visit, when it has none of its own to keep. */
+let hostView = null, hostEnabled = false, isHost = false;
+let firstVisit = false;
+try { firstVisit = localStorage.getItem(SETTINGS_KEY) === null; } catch (_) {}
+
 function saveParams() {
   const p = currentParams();
   delete p.full;                       // follows the zoom, not a saved preference
@@ -397,8 +431,14 @@ function sendNow() {
 }
 
 let sendTimer;
-function sendParams() {
-  saveParams();
+// `changed`: the user altered a setting (not just zoomed in), so remember it
+function sendParams(changed) {
+  if (changed) {
+    saveParams();
+    firstVisit = false;
+    if (isHost) hostView = currentParams();   // the server is about to agree
+    renderHost();
+  }
   clearTimeout(sendTimer);
   sendTimer = setTimeout(sendNow, 40);
 }
@@ -420,18 +460,101 @@ function reflectValues() {
   $("black").disabled = dim;
   $("midtones").disabled = dim;
   $("strength").disabled = !dim;              // strength only steers Auto
+  renderHost();
 }
+
+// would the host's settings give the picture this browser already has? (the
+// sliders that are switched off don't count)
+function matchesView(v) {
+  if (!!v.auto !== $("auto").checked || !!v.narrowband !== $("nb").checked) return false;
+  const off = v.auto ? ["black", "midtones"] : ["strength"];
+  return sliders.every((id) => off.includes(id) || (SCALES[id]
+    ? Math.abs(clamp01(SCALES[id].position(Math.max(v[id], 0))) - $(id).value) < 0.0015
+    : Math.abs(v[id] - $(id).value) < 1e-6));
+}
+
+function renderHost() {
+  $("hostbar").hidden = !hostView;
+  if (hostView) {
+    const same = matchesView(hostView);
+    $("host-get").disabled = same;
+    $("host-get").textContent = same ? "Showing host’s view" : "Get host’s view";
+  }
+  $("host-note").hidden = !isHost;
+  if (isHost || !hostEnabled) $("host-form").hidden = true;
+  $("host-signin").hidden = !hostEnabled || isHost || !$("host-form").hidden;
+  $("host-signout").hidden = !isHost;
+}
+
+function takeHostView() {
+  applyParams(hostView);
+  reflectValues();
+}
+$("host-get").addEventListener("click", () => {
+  if (!hostView) return;
+  takeHostView();
+  sendParams(true);
+});
+
+// a new connection tells the server about a changed host cookie
+function reconnect() {
+  clearTimeout(reconnectTimer);
+  ws.onclose = ws.onmessage = null;
+  ws.close();
+  connect();
+}
+function showHostForm(show) {
+  $("host-form").hidden = !show;
+  $("host-pw").value = "";
+  $("host-pw").type = "password";
+  $("host-reveal").textContent = "Show";
+  $("host-reveal").setAttribute("aria-pressed", "false");
+  $("host-msg").textContent = "";
+  renderHost();
+  if (show) $("host-pw").focus();
+}
+$("host-signin").addEventListener("click", () => showHostForm(true));
+$("host-cancel").addEventListener("click", () => showHostForm(false));
+$("host-reveal").addEventListener("click", () => {
+  const show = $("host-pw").type === "password";
+  $("host-pw").type = show ? "text" : "password";
+  $("host-reveal").textContent = show ? "Hide" : "Show";
+  $("host-reveal").setAttribute("aria-pressed", show);
+  $("host-pw").focus();
+});
+$("host-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  let status = 0;
+  try {
+    status = (await fetch("/host", {
+      method: "POST", body: new URLSearchParams({ password: $("host-pw").value }),
+    })).status;
+  } catch (_) {}
+  if (status === 204) {
+    showHostForm(false);
+    reconnect();
+  } else {
+    $("host-msg").textContent = status === 403 ? "Incorrect password."
+      : status === 429 ? "Too many attempts. Try again later."
+      : status === 401 ? "Your login has expired: reload the page."
+      : "Couldn’t reach the server.";
+  }
+});
+$("host-signout").addEventListener("click", async () => {
+  try { await fetch("/host/logout", { method: "POST" }); } catch (_) {}
+  reconnect();
+});
 
 sliders.forEach((id) => $(id).addEventListener("input", () => {
   reflectValues();
-  sendParams();
+  sendParams(true);
 }));
-$("auto").addEventListener("change", () => { reflectValues(); sendParams(); });
+$("auto").addEventListener("change", () => { reflectValues(); sendParams(true); });
 $("signout").addEventListener("click", async () => {
   try { await fetch("/logout", { method: "POST" }); } catch (_) {}
   location.reload();                      // back to the login page
 });
-$("nb").addEventListener("change", () => { reflectValues(); sendParams(); });
+$("nb").addEventListener("change", () => { reflectValues(); sendParams(true); });
 
 function renderStatus(s) {
   if (s.size) {                        // full stack size, for true-pixel zoom
@@ -509,6 +632,12 @@ function renderStatus(s) {
   }
   // when Auto is on, the sliders show the numbers this browser's view uses
   autoStats = s.auto_stats || null;
+  hostEnabled = !!s.host_enabled;
+  hostView = s.host_view || null;
+  if (firstVisit) {          // no settings of its own yet: start on the host's
+    firstVisit = false;
+    if (hostView) { takeHostView(); sendNow(); }
+  }
   reflectValues();
 }
 
@@ -808,6 +937,8 @@ function connect() {
     if (typeof ev.data !== "string") { showPreview(ev.data); return; }
     const msg = JSON.parse(ev.data);
     if (msg.type === "status") renderStatus(msg);
+    else if (msg.type === "you") { isHost = msg.host; renderHost(); }
+    else if (msg.type === "host_view") { hostView = msg.view; renderHost(); }
   };
 }
 

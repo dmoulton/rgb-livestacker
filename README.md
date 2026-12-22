@@ -69,6 +69,18 @@ cursor, `+` / `-` zoom, `1` is 100%, `0` is Fit, and double-click toggles
 between them. The browser is sent the full-resolution image automatically once
 you zoom past what the downscaled preview can show.
 
+**Host view (optional).** Type a *Host password* into the launcher (or set
+`LIVESTACK_HOST_PASSWORD`). Use **Host sign in** at the bottom of the web page,
+from any device, and you are the host. Every other browser then has a **Get
+host's view** button that copies your display settings as they are at that
+moment; nothing changes on their screen unless they press it, except that a
+first-time visitor starts on your view. It reads **Showing host's view** while
+the two match. Zoom and position are never copied. If you are signed in on two
+devices, the one you changed last wins. The host password must differ from the
+viewer password; on the login page it lets you in and makes you host in one go.
+Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
+a while (without affecting viewers), so sign in before sharing a public link.
+
 **Password (optional).** Type one into the launcher's *Password* box (not saved;
 it is asked for again at each launch). With a password set, a browser sees a
 login page first (with a Show/Hide button for what it types), and the page, the

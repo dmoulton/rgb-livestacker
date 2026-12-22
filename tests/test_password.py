@@ -118,7 +118,7 @@ def test_any_password_is_accepted_and_guessing_is_throttled():
         assert _login(web, "nope")[0] == 401
     assert _login(web, "nope")[0] == 429                        # locked out...
     assert _login(web, " é 😀  with spaces ")[0] == 429          # ...even for the right one
-    stacker._locked_until = 0.0                                 # (wait it out)
+    stacker._gate.locked_until = 0.0                            # (wait it out)
     assert _login(web, " é 😀  with spaces ")[0] == 303
 
 
@@ -179,13 +179,13 @@ def test_lockouts_get_longer_each_time():
     for _ in range(4):
         for _ in range(LOGIN_MAX_FAILS):
             stacker.check_login("nope")
-        lengths.append(round(stacker._locked_until - time.time()))
-        stacker._locked_until = 0.0                                    # skip the wait
+        lengths.append(round(stacker._gate.locked_until - time.time()))
+        stacker._gate.locked_until = 0.0                               # skip the wait
     assert lengths == [30, 60, 120, 240]
     assert stacker.check_login("pw") == "ok"
     for _ in range(LOGIN_MAX_FAILS):
         stacker.check_login("nope")
-    assert round(stacker._locked_until - time.time()) == 30           # a good login resets it
+    assert round(stacker._gate.locked_until - time.time()) == 30      # a good login resets it
 
 
 def test_browser_is_sent_file_names_not_paths():

@@ -215,13 +215,21 @@ def main(argv: list[str] | None = None) -> int:
     # The password comes from the environment, not a flag, so it never shows up
     # in a process listing or the launcher's command echo.
     password = os.environ.get("LIVESTACK_PASSWORD", "")
+    host_password = os.environ.get("LIVESTACK_HOST_PASSWORD", "")
+    if host_password and host_password == password:
+        print("error: the host password must differ from the viewer password, or "
+              "every viewer would be the host.", file=sys.stderr)
+        return 2
     needs_loading = bool(args.bias or args.dark or args.flat)
     stacker = LiveStacker(cfg, args.host, args.ws_port, args.web_port,
                           None if needs_loading else Calibrator(cfg),
                           password=password, max_viewers=args.max_viewers,
+                          host_password=host_password,
                           setup=load_calibration if needs_loading else None)
     if password:
         logging.getLogger("livestacker").info("password protection is ON")
+    if host_password:
+        logging.getLogger("livestacker").info("host sign-in is ON")
 
     # claim the ports before anything starts: if they are taken (another stacker
     # is running) say so and stop, rather than run half-working beside it

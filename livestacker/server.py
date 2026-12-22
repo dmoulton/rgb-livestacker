@@ -5,6 +5,10 @@ The stack itself is shared, but the *display* settings (stretch, SCNR,
 luminance blend) belong to each connected browser: every websocket carries its
 own `StretchParams`, and each is sent a preview rendered with its own settings.
 
+Whoever signs in with the optional *host* password is the host. The server keeps
+the host's latest settings (the "host's view") and tells every browser what they
+are; a browser only takes them on when its user asks.
+
 Layout of moving parts:
 
     source thread ─► frame queue ─► frame worker ─► Pipeline (stack)
@@ -35,6 +39,7 @@ import socket
 import sys
 import threading
 import time
+from dataclasses import replace
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -59,6 +64,7 @@ ICONS = {
     "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
 }
 SESSION_COOKIE = "ls_session"
+HOST_COOKIE = "ls_host"               # marks the host's browser
 SESSION_HOURS = 24                    # how long a login lasts
 LOGIN_MAX_FAILS = 5                   # wrong passwords in a row before a lockout
 LOGIN_LOCKOUT_S = 30                  # first lockout; each further one doubles it...
@@ -166,10 +172,74 @@ def _params_key(p: StretchParams) -> tuple:
     return tuple(p.to_json().items())
 
 
+def _view_of(p: StretchParams) -> dict:
+    """The settings that make up a look, as opposed to what a browser is zoomed
+    into."""
+    d = p.to_json()
+    d.pop("full")
+    return d
+
+
+def _same_view(a: StretchParams, b: StretchParams) -> bool:
+    """Do two sets of settings give the same picture? Sliders that are switched
+    off don't count: with Auto on, the page rewrites black point and midtones by
+    itself as frames arrive, and that is not someone changing their view."""
+    x, y = _view_of(a), _view_of(b)
+    if a.auto and b.auto:
+        for d in (x, y):
+            del d["black"], d["midtones"]
+    elif not a.auto and not b.auto:
+        del x["strength"], y["strength"]
+    return x == y
+
+
+def _cookie_value(header: str, name: str) -> str | None:
+    try:
+        jar = SimpleCookie(header)
+    except Exception:
+        return None
+    morsel = jar.get(name)
+    return morsel.value if morsel else None
+
+
+def _matches(candidate: str, secret: str) -> bool:
+    # compare digests so the check takes the same time wherever it differs
+    return hmac.compare_digest(hashlib.sha256(candidate.encode()).digest(),
+                               hashlib.sha256(secret.encode()).digest())
+
+
+class _Gate:
+    """Slows down password guessing: a few wrong ones in a row lock it for a
+    while. The caller holds the lock."""
+
+    def __init__(self):
+        self.fails = 0
+        self.lockouts = 0                 # consecutive lockouts (each lasts longer)
+        self.locked_until = 0.0
+
+    @property
+    def locked(self) -> bool:
+        return time.time() < self.locked_until
+
+    def passed(self) -> None:
+        self.fails = self.lockouts = 0
+
+    def failed(self) -> None:
+        self.fails += 1
+        if self.fails >= LOGIN_MAX_FAILS:
+            # lock out for longer each time, so a short password can't simply
+            # be ground through a few guesses at a time
+            self.fails = 0
+            self.lockouts += 1
+            self.locked_until = time.time() + min(
+                LOGIN_LOCKOUT_S * 2 ** (self.lockouts - 1), LOGIN_LOCKOUT_MAX_S)
+
+
 class LiveStacker:
     def __init__(self, cfg: StackConfig, host: str, ws_port: int, web_port: int,
                  calibrator: Calibrator | None = None, password: str = "",
-                 max_viewers: int | None = None, setup=None):
+                 max_viewers: int | None = None, setup=None,
+                 host_password: str = ""):
         self.cfg = cfg
         self._httpd = None
         # `setup()` returns the Calibrator; it runs once the server is up (building
@@ -184,9 +254,11 @@ class LiveStacker:
         self.on_viewers = None            # optional callback(n): live browser count changed
         self.password = password          # "" = no password, open to anyone
         self._sessions: dict[str, float] = {}      # login cookie -> expiry time
-        self._login_fails = 0
-        self._lockouts = 0                # consecutive lockouts (each lasts longer)
-        self._locked_until = 0.0
+        self._gate = _Gate()              # wrong guesses at the login page
+        self.host_password = host_password        # "" = there is no host
+        self._host_sessions: dict[str, float] = {}     # host cookie -> expiry time
+        self._host_gate = _Gate()         # (separate: it can't lock viewers out)
+        self.host_view: StretchParams | None = None    # the host's latest settings
         self._relays: dict[str, set] = {}          # login cookie -> its live sockets
         self._snapshots = threading.BoundedSemaphore(SNAPSHOTS_AT_ONCE)
         self._auth_lock = threading.Lock()
@@ -223,26 +295,49 @@ class LiveStacker:
         return self.host
 
     def check_login(self, candidate: str) -> str:
-        """'ok', 'bad' or 'locked' (too many wrong guesses in a row)."""
+        """The login page: 'ok', 'host' (that was the host password, which lets
+        you in too), 'bad' or 'locked' (too many wrong guesses in a row)."""
         with self._auth_lock:
-            if time.time() < self._locked_until:
+            if self._gate.locked:
                 return "locked"
-            # compare digests so the check takes the same time wherever it differs
-            same = hmac.compare_digest(
-                hashlib.sha256(candidate.encode()).digest(),
-                hashlib.sha256(self.password.encode()).digest())
-            if same:
-                self._login_fails = self._lockouts = 0
+            if self.host_password and _matches(candidate, self.host_password):
+                self._gate.passed()
+                return "host"
+            if _matches(candidate, self.password):
+                self._gate.passed()
                 return "ok"
-            self._login_fails += 1
-            if self._login_fails >= LOGIN_MAX_FAILS:
-                # lock out for longer each time, so a short password can't simply
-                # be ground through a few guesses at a time
-                self._login_fails = 0
-                self._lockouts += 1
-                self._locked_until = time.time() + min(
-                    LOGIN_LOCKOUT_S * 2 ** (self._lockouts - 1), LOGIN_LOCKOUT_MAX_S)
+            self._gate.failed()
             return "bad"
+
+    def check_host(self, candidate: str) -> str:
+        """The page's "Host sign in": 'host', 'bad' or 'locked'."""
+        with self._auth_lock:
+            if self._host_gate.locked:
+                return "locked"
+            if _matches(candidate, self.host_password):
+                self._host_gate.passed()
+                return "host"
+            self._host_gate.failed()
+            return "bad"
+
+    def new_host_session(self) -> str:
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        with self._auth_lock:
+            self._host_sessions = {
+                t: e for t, e in self._host_sessions.items() if e > now}
+            self._host_sessions[token] = now + SESSION_HOURS * 3600
+        return token
+
+    def end_host_session(self, token: str | None) -> None:
+        with self._auth_lock:
+            self._host_sessions.pop(token or "", None)
+
+    def is_host(self, token: str | None) -> bool:
+        if not self.host_password or not token:
+            return False
+        with self._auth_lock:
+            return self._host_sessions.get(token, 0.0) > time.time()
 
     def new_session(self) -> str:
         token = secrets.token_urlsafe(32)
@@ -297,8 +392,19 @@ class LiveStacker:
                 pass
 
     def _status_json(self) -> str:
+        view = self.host_view
         return json.dumps({**self.pipeline.status(), "auth": bool(self.password),
-                           "activity": self.activity})
+                           "activity": self.activity,
+                           "host_enabled": bool(self.host_password),
+                           "host_view": _view_of(view) if view else None})
+
+    def _set_host_view(self, params: StretchParams) -> None:
+        """(event loop) The host's settings changed: tell every browser."""
+        view = replace(params, full=False)
+        if view == self.host_view:
+            return
+        self.host_view = view
+        self._broadcast_text(json.dumps({"type": "host_view", "view": _view_of(view)}))
 
     def _set_activity(self, text: str) -> None:
         self.activity = text
@@ -479,11 +585,20 @@ class LiveStacker:
         if full:
             await ws.close(1013, "too many viewers")  # 1013: try again later
             return
+        try:
+            request = getattr(ws, "request", None)     # (older websockets differ)
+            headers = request.headers if request else ws.request_headers
+            host_token = _cookie_value(headers.get("Cookie", ""), HOST_COOKIE)
+        except Exception:
+            host_token = None
+        host = self.is_host(host_token)
+        previous: StretchParams | None = None      # what this browser last sent
         peer = getattr(ws, "remote_address", ("?",))[0]
         log.info("client connected (%s), %d total", peer, total)
         self._note_viewers(total)
         try:
             await ws.send(self._status_json())
+            await ws.send(json.dumps({"type": "you", "host": host}))
             self._mark_dirty(ws)                     # show something right away
 
             async for message in ws:
@@ -494,9 +609,20 @@ class LiveStacker:
                 except json.JSONDecodeError:
                     continue
                 if data.get("type") == "params":
+                    params = StretchParams.from_json(data)
                     with self._clients_lock:
-                        self._clients[ws] = StretchParams.from_json(data)
+                        self._clients[ws] = params
                     self._mark_dirty(ws)
+                    if host and not self.is_host(host_token):  # signed out / expired
+                        host = False
+                        await ws.send(json.dumps({"type": "you", "host": False}))
+                    if host:
+                        # a change moves the host's view; merely (re)connecting
+                        # doesn't, unless there is no view yet
+                        if self.host_view is None or (
+                                previous and not _same_view(previous, params)):
+                            self._set_host_view(params)
+                    previous = params
         except websockets.ConnectionClosed:
             pass
         finally:
@@ -543,18 +669,17 @@ class LiveStacker:
                         or h.get("X-Forwarded-Ssl", "").lower() == "on"
                         or host.endswith(HTTPS_ONLY_SUFFIXES))
 
-            def _cookie(self, value: str, max_age: int) -> str:
-                c = (f"{SESSION_COOKIE}={value}; HttpOnly; SameSite=Strict; "
+            def _cookie(self, value: str, max_age: int,
+                        name: str = SESSION_COOKIE) -> str:
+                c = (f"{name}={value}; HttpOnly; SameSite=Strict; "
                      f"Path=/; Max-Age={max_age}")
                 return c + "; Secure" if self._https() else c
 
             def _session_token(self) -> str | None:
-                try:
-                    jar = SimpleCookie(self.headers.get("Cookie", ""))
-                except Exception:
-                    return None
-                morsel = jar.get(SESSION_COOKIE)
-                return morsel.value if morsel else None
+                return _cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE)
+
+            def _host_token(self) -> str | None:
+                return _cookie_value(self.headers.get("Cookie", ""), HOST_COOKIE)
 
             def _authorized(self) -> bool:
                 return stacker.valid_session(self._session_token())
@@ -589,8 +714,10 @@ class LiveStacker:
                 self._send_html("login.html", status, MESSAGE=(
                     f'<div class="err">{message}</div>' if message else ""))
 
-            def _empty(self, status: int, **headers: str):
+            def _empty(self, status: int, cookies: tuple = (), **headers: str):
                 self.send_response(status)
+                for c in cookies:
+                    self.send_header("Set-Cookie", c)
                 for k, v in headers.items():
                     self.send_header(k.replace("_", "-"), v)
                 self.send_header("Content-Length", "0")
@@ -630,7 +757,9 @@ class LiveStacker:
 
             def do_POST(self):
                 path = self.path.split("?")[0]
-                if not stacker.password or path not in ("/login", "/logout"):
+                known = ((("/login", "/logout") if stacker.password else ())
+                         + (("/host", "/host/logout") if stacker.host_password else ()))
+                if path not in known:
                     self.send_error(404)
                     return
                 try:
@@ -639,17 +768,37 @@ class LiveStacker:
                     n = 0
                 body = self.rfile.read(n).decode("utf-8", "replace") if n > 0 else ""
 
-                if path == "/logout":
-                    stacker.end_session(self._session_token())
-                    self._empty(204, Set_Cookie=self._cookie("", 0))
+                if path in ("/logout", "/host/logout"):
+                    stacker.end_host_session(self._host_token())
+                    cookies = [self._cookie("", 0, HOST_COOKIE)]
+                    if path == "/logout":           # signing out ends both
+                        stacker.end_session(self._session_token())
+                        cookies.append(self._cookie("", 0))
+                    self._empty(204, cookies=tuple(cookies))
                     return
 
                 form = parse_qs(body, keep_blank_values=True)
-                result = stacker.check_login(form.get("password", [""])[-1])
-                if result == "ok":
-                    token = stacker.new_session()
-                    self._empty(303, Location="/",
-                                Set_Cookie=self._cookie(token, SESSION_HOURS * 3600))
+                password = form.get("password", [""])[-1]
+                life = SESSION_HOURS * 3600
+                if path == "/host":                 # from the page itself
+                    if not self._authorized():
+                        self.send_error(401)
+                        return
+                    result = stacker.check_host(password)
+                    if result == "host":
+                        self._empty(204, cookies=(self._cookie(
+                            stacker.new_host_session(), life, HOST_COOKIE),))
+                    else:
+                        self._empty(429 if result == "locked" else 403)
+                    return
+
+                result = stacker.check_login(password)
+                if result in ("ok", "host"):
+                    cookies = [self._cookie(stacker.new_session(), life)]
+                    if result == "host":
+                        cookies.append(self._cookie(
+                            stacker.new_host_session(), life, HOST_COOKIE))
+                    self._empty(303, cookies=tuple(cookies), Location="/")
                 elif result == "locked":
                     self._send_login(429, "Too many attempts. Try again later.")
                 else:
