@@ -19,7 +19,7 @@
   body {
     background: var(--bg); color: var(--text);
     font: 14px/1.45 -apple-system, Segoe UI, Roboto, sans-serif;
-    display: flex; height: 100vh; overflow: hidden;
+    display: flex; height: 100vh; height: 100dvh; overflow: hidden;
   }
   #stage { flex: 1; min-width: 0; position: relative; overflow: hidden; }
   /* the scrolling area: the image is sized explicitly (in CSS px) from the zoom,
@@ -105,6 +105,73 @@
   #conn { font-size: 12px; color: var(--dim); white-space: nowrap; }
   #conn.ok::before { content: "● "; color: #59d98b; }
   #conn.down::before { content: "● "; color: #ff6b6b; }
+  #count { display: none; }          /* frame count beside the name: phones only */
+  /* the Session table folds away on a phone; elsewhere its heading is just a heading */
+  #session summary { margin: 22px 0 10px; list-style: none; pointer-events: none; }
+  #session summary::-webkit-details-marker { display: none; }
+  #session h2 { display: inline; margin: 0; }
+
+  /* ---- fingers: bigger things to tap ------------------------------------ */
+  @media (pointer: coarse) {
+    button, a.btn { min-height: 44px; touch-action: manipulation; }
+    a.btn { display: inline-flex; align-items: center; }
+    #zoomctl button { min-width: 44px; }
+    #sidebar-toggle { width: 44px; height: 44px; font-size: 20px; }
+    input[type=range] { height: 32px; }
+    .ctl { margin-bottom: 8px; }
+    .row { min-height: 44px; margin-bottom: 4px; }
+    .row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+    .row label { flex: 1; align-self: stretch; align-items: center; display: flex; margin: 0; }
+  }
+
+  /* ---- phones, either way up: show less ---------------------------------
+     (the same query is in the script, for the Session fold) */
+  @media (max-width: 700px) and (orientation: portrait),
+         (max-height: 500px) and (pointer: coarse) {
+    aside { padding: 12px 16px 24px; }
+    /* "M45 · 5 frames ........ live" on one line */
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+    .head { display: contents; }
+    h1 { display: none; }
+    #object { margin: 0; }
+    #count { display: inline; color: var(--dim); }
+    #object:not([hidden]) ~ .head #count::before { content: "· "; }
+    #conn { margin-left: auto; }
+    body.auto .manual-only, body:not(.auto) .auto-only { display: none; }
+    body.osc #channels { display: none; }      /* the count above says it */
+    #session summary { pointer-events: auto; cursor: pointer;
+                       display: flex; align-items: center; min-height: 44px;
+                       margin: 8px 0 0; }
+    #session h2::after { content: " \25B8"; }
+    #session[open] h2::after { content: " \25BE"; }
+  }
+
+  /* ---- phone held upright: image on top, controls underneath ------------ */
+  @media (max-width: 700px) and (orientation: portrait) {
+    body { flex-direction: column; }
+    #stage {
+      --bar: 60px;                              /* zoom buttons, below the image */
+      flex: none; max-height: 55%;
+      /* as tall as the fitted image needs (--aspect is set from its shape) */
+      height: calc((100vw - 10px) * var(--aspect, .667) + 10px + var(--bar));
+    }
+    #viewport { bottom: var(--bar); padding: 4px; }
+    #zoomctl { left: 8px; bottom: 4px; }
+    #sidebar-toggle { top: auto; bottom: 8px; transform: rotate(90deg); }
+    aside {
+      width: auto; flex: 1; min-height: 0;
+      border-left: 0; border-top: 1px solid var(--line);
+    }
+    body.nosidebar #stage { flex: 1; min-height: 0; max-height: none; height: auto; }
+  }
+
+  /* sideways and full screen: the spare room is beside the image, so the zoom
+     buttons stack up there instead of covering a corner of it */
+  @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+    body.nosidebar #zoomctl {
+      flex-direction: column-reverse; left: 8px; bottom: 8px;
+    }
+  }
 </style>
 </head>
 <body>
@@ -124,11 +191,14 @@
   </div>
 
   <aside>
-    <div id="object" hidden></div>
-    <div class="head">
-      <h1>WebStacker</h1>
-      <div id="conn" class="down">connecting…</div>
-    </div>
+    <header>
+      <div id="object" hidden></div>
+      <div class="head">
+        <h1>WebStacker</h1>
+        <span id="count"></span>
+        <div id="conn" class="down">connecting…</div>
+      </div>
+    </header>
     <div id="activity" hidden></div>
     <div id="cal-warn" hidden></div>
 
@@ -137,15 +207,15 @@
       <input type="checkbox" id="auto" checked>
       <label for="auto">Auto black &amp; midtones</label>
     </div>
-    <div class="ctl">
+    <div class="ctl auto-only">
       <label for="strength">Auto stretch strength <span id="strength-v">0.20</span></label>
       <input type="range" id="strength" min="0.02" max="0.5" step="0.01" value="0.2">
     </div>
-    <div class="ctl">
+    <div class="ctl manual-only">
       <label for="black">Black point <span id="black-v">0.0000</span></label>
       <input type="range" id="black" min="0" max="1" step="0.001" value="0">
     </div>
-    <div class="ctl">
+    <div class="ctl manual-only">
       <label for="midtones">Midtones <span id="midtones-v">0.5000</span></label>
       <input type="range" id="midtones" min="0" max="1" step="0.001" value="0.926">
     </div>
@@ -178,7 +248,8 @@
     <h2 id="channels-h">Channels</h2>
     <table id="channels"><tbody></tbody></table>
 
-    <h2>Session</h2>
+    <details id="session" open>
+    <summary><h2>Session</h2></summary>
     <table>
       <tr><td>Total frames</td><td id="total">0</td></tr>
       <tr><td>Rejected</td><td id="rejected">0</td></tr>
@@ -191,6 +262,7 @@
       <tr><td>Background</td><td id="cal-bg">–</td></tr>
       <tr><td>White balance</td><td id="cal-wb">–</td></tr>
     </table>
+    </details>
 
     <div class="sub" id="ref">no reference yet</div>
     <button type="button" id="signout" hidden>Sign out</button>
@@ -319,6 +391,7 @@ function reflectValues() {
   $("ha-v").textContent = (+$("ha").value).toFixed(2);
   $("ha").disabled = !$("nb").checked;
   const dim = $("auto").checked;
+  document.body.classList.toggle("auto", dim);   // phones hide the greyed-out ones
   $("black").disabled = dim;
   $("midtones").disabled = dim;
   $("strength").disabled = !dim;              // strength only steers Auto
@@ -344,6 +417,8 @@ function renderStatus(s) {
   $("ref").textContent = s.reference
     ? `ref: ${s.reference} (${s.reference_filter})` : "no reference yet";
   $("total").textContent = s.total_frames;
+  $("count").textContent = s.total_frames === 1 ? "1 frame" : `${s.total_frames} frames`;
+  document.body.classList.toggle("osc", !!s.osc);
   $("rejected").textContent = s.rejected;
   $("elapsed").textContent = `${s.elapsed} s`;
   // set as text, never markup: this string comes from the server's command line
@@ -438,7 +513,7 @@ function showPreview(blob) {
    pixel (so a large stack overflows the window and scrolls / pans), "Fit"
    shrinks the whole image to the window, and every other percentage scales from
    that same 100%. `view.z` is device pixels per image pixel. */
-const PAD = 16, MAX_Z = 16;
+const MAX_Z = 16;
 const dpr = () => window.devicePixelRatio || 1;
 
 // size of the full stack (not of the possibly-downscaled preview we received)
@@ -451,14 +526,16 @@ function imageSize() {
 function fitZ() {
   const s = imageSize();
   if (!s) return 1;
-  const aw = Math.max(50, viewport.clientWidth - 2 * PAD - 2);
-  const ah = Math.max(50, viewport.clientHeight - 2 * PAD - 2);
+  const pad = parseFloat(getComputedStyle(viewport).paddingLeft) || 0;
+  const aw = Math.max(50, viewport.clientWidth - 2 * pad - 2);
+  const ah = Math.max(50, viewport.clientHeight - 2 * pad - 2);
   return Math.min(aw / s.w, ah / s.h) * dpr();
 }
 
 function applyView() {
   const s = imageSize();
   if (!s || preview.hidden) return;
+  $("stage").style.setProperty("--aspect", s.h / s.w);   // before fitZ measures
   const fit = fitZ();
   if (view.fit) view.z = fit;
   view.z = Math.min(MAX_Z, Math.max(Math.min(fit, 1), view.z));
@@ -593,6 +670,16 @@ $("sidebar-toggle").addEventListener("click", toggleSidebar);
 try {
   if (localStorage.getItem("ls.sidebar") === "hidden") setSidebar(true);
 } catch (_) {}
+
+// the Session table starts folded on a phone, and is always open elsewhere
+const phone = matchMedia("(max-width: 700px) and (orientation: portrait), " +
+                         "(max-height: 500px) and (pointer: coarse)");
+function foldSession() {
+  $("session").open = !phone.matches;
+  $("session").querySelector("summary").tabIndex = phone.matches ? 0 : -1;
+}
+phone.addEventListener("change", foldSession);
+foldSession();
 
 function connect() {
   // same origin, same port as the page (the server relays /ws), so a tunnel or
