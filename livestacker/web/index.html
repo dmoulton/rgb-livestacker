@@ -78,13 +78,28 @@
   #host-get:disabled { opacity: .6; cursor: default; border-color: var(--line); }
   #host-note { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
   #host-form { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  #host-form .pw { flex-basis: 100%; }      /* a line to itself */
   #host-pw {                       /* 16px: smaller makes iPhones zoom in on it */
-    flex: 1; min-width: 0; padding: 7px 10px; border-radius: 4px; font: inherit;
+    min-width: 0; min-height: 44px; padding: 9px 48px 9px 10px; border-radius: 4px; font: inherit;
     font-size: 16px; background: var(--bg); color: var(--text);
     border: 1px solid var(--line);
   }
   #host-msg { flex-basis: 100%; font-size: 12px; color: #ff6b6b; }
   #host-msg:empty { display: none; }
+  /* a password field with its show / hide eye inside, at the right */
+  .pw { position: relative; flex: 1; min-width: 0; }
+  .pw input { width: 100%; }
+  .pw input[type] { padding-right: 48px; }
+  .pw .pw-eye {
+    position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; min-height: 0;
+    margin: 0; padding: 0; border: 0; background: transparent; color: var(--dim);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .pw .pw-eye:hover { color: var(--text); }
+  .pw-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor;
+                stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* the icon says what pressing it does: struck through = hide what is showing */
+  .pw-eye[aria-pressed="false"] .slash { display: none; }
   #activity {                      /* building a master: why nothing is moving yet */
     margin: 8px 0 0; padding: 8px 10px; border: 1px solid #2c5580; border-radius: 6px;
     background: #12233a; color: #9fccff; font-size: 12px;
@@ -298,9 +313,16 @@
     <div class="sub" id="ref">no reference yet</div>
     <button type="button" id="host-signin" hidden>Host sign in</button>
     <form id="host-form" hidden>
-      <input type="password" id="host-pw" placeholder="Host password"
-             aria-label="Host password" autocomplete="current-password">
-      <button type="button" id="host-reveal" aria-pressed="false">Show</button>
+      <div class="pw">
+        <input type="text" id="host-pw" placeholder="Host password" aria-label="Host password"
+               autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <button type="button" class="pw-eye" id="host-reveal" aria-controls="host-pw"
+                aria-pressed="true" aria-label="Hide password" title="Hide password">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+            <circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/>
+          </svg></button>
+      </div>
       <button type="submit">Sign in</button>
       <button type="button" id="host-cancel">Cancel</button>
       <div id="host-msg" role="alert"></div>
@@ -512,20 +534,23 @@ function reconnect() {
 function showHostForm(show) {
   $("host-form").hidden = !show;
   $("host-pw").value = "";
-  $("host-pw").type = "password";
-  $("host-reveal").textContent = "Show";
-  $("host-reveal").setAttribute("aria-pressed", "false");
+  if ($("host-pw").type === "password") flipHostPassword();     // back to showing
   $("host-msg").textContent = "";
   renderHost();
   if (show) $("host-pw").focus();
 }
+function flipHostPassword() {
+  const input = $("host-pw"), eye = $("host-reveal");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  eye.setAttribute("aria-pressed", show);
+  eye.title = show ? "Hide password" : "Show password";
+  eye.setAttribute("aria-label", eye.title);
+}
 $("host-signin").addEventListener("click", () => showHostForm(true));
 $("host-cancel").addEventListener("click", () => showHostForm(false));
 $("host-reveal").addEventListener("click", () => {
-  const show = $("host-pw").type === "password";
-  $("host-pw").type = show ? "text" : "password";
-  $("host-reveal").textContent = show ? "Hide" : "Show";
-  $("host-reveal").setAttribute("aria-pressed", show);
+  flipHostPassword();
   $("host-pw").focus();
 });
 $("host-form").addEventListener("submit", async (e) => {

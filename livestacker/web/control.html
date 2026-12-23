@@ -77,6 +77,20 @@
   #entries button { width: 100%; justify-content: flex-start; border: 0; border-radius: 0;
                     border-bottom: 1px solid var(--line); background: transparent;
                     text-align: left; overflow-wrap: anywhere; }
+  /* a password field with its show / hide eye inside, at the right */
+  .pw { position: relative; flex: 1; min-width: 0; }
+  .pw input { width: 100%; }
+  .pw input[type] { padding-right: 48px; }
+  .pw .pw-eye {
+    position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; min-height: 0;
+    margin: 0; padding: 0; border: 0; background: transparent; color: var(--dim);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .pw .pw-eye:hover { color: var(--text); }
+  .pw-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor;
+                stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* the icon says what pressing it does: struck through = hide what is showing */
+  .pw-eye[aria-pressed="false"] .slash { display: none; }
 </style>
 </head>
 <body>
@@ -89,9 +103,16 @@
     <h2 id="gate-title">Sign in</h2>
     <p class="dim" id="gate-help"></p>
     <div class="row">
-      <input class="grow" type="password" id="gate-pw" aria-label="Control password"
-             placeholder="Control password">
-      <button type="button" data-reveal="gate-pw">Show</button>
+      <div class="pw grow">
+        <input type="text" id="gate-pw" aria-label="Control password"
+               placeholder="Control password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <button type="button" class="pw-eye" data-reveal="gate-pw" aria-controls="gate-pw"
+                aria-pressed="true" aria-label="Hide password" title="Hide password">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+            <circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/>
+          </svg></button>
+      </div>
     </div>
     <div class="row"><button type="submit" class="primary grow" id="gate-go">Sign in</button></div>
   </form>
@@ -288,11 +309,14 @@ $("gate").addEventListener("submit", async (e) => {
   } catch (err) { say(err.message); }
 });
 document.addEventListener("click", (e) => {
-  const id = e.target.dataset && e.target.dataset.reveal;
-  if (!id) return;
-  const show = $(id).type === "password";
-  $(id).type = show ? "text" : "password";
-  e.target.textContent = show ? "Hide" : "Show";
+  const eye = e.target.closest("[data-reveal]");     // (the click lands on the icon)
+  if (!eye) return;
+  const input = $(eye.dataset.reveal);
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  eye.setAttribute("aria-pressed", show);
+  eye.title = show ? "Hide password" : "Show password";
+  eye.setAttribute("aria-label", eye.title);
 });
 $("signout").addEventListener("click", async () => {
   try { await call("/api/logout", {}); } catch (_) {}
@@ -333,18 +357,20 @@ for (const [key, title] of CAL) {
 // the viewing page's two passwords: sent when changed, never sent back
 const PASSWORDS = [["viewer", "Viewer password (to watch)"], ["host", "Host password"]];
 for (const [who, title] of PASSWORDS) {
-  const input = el("input", { type: "password", id: `${who}-pw`, className: "grow",
-                              autocomplete: "new-password" });
+  const input = el("input", { type: "text", id: `${who}-pw`, autocomplete: "new-password",
+                              autocapitalize: "none", spellcheck: false });
+  input.setAttribute("autocorrect", "off");
   input.setAttribute("aria-label", title);
   input.addEventListener("change", async () => {
     if (!input.value) return;
     if (await change("/api/passwords", { [who]: input.value })) input.value = "";
   });
-  const reveal = el("button", { type: "button" }, "Show");
+  const reveal = document.querySelector(".pw-eye").cloneNode(true);  // the same eye
   reveal.dataset.reveal = input.id;
+  reveal.setAttribute("aria-controls", input.id);
   $("passwords").append(
     el("label", { className: "field" }, title),
-    el("div", { className: "row" }, input, reveal,
+    el("div", { className: "row" }, el("div", { className: "pw grow" }, input, reveal),
       el("button", { type: "button", id: `${who}-remove`,
                      onclick: () => change("/api/passwords", { [who]: "" }) }, "Remove")));
 }

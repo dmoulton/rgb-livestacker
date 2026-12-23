@@ -29,14 +29,20 @@
     background: var(--bg); color: var(--text); border: 1px solid var(--line);
   }
   input[type=password]:focus, input[type=text]:focus { outline: none; border-color: var(--accent); }
-  .field { position: relative; }
-  .field input { padding-right: 58px; }
-  .reveal {
-    position: absolute; right: 4px; top: 4px; bottom: 4px; width: auto; margin: 0;
-    padding: 0 10px; background: transparent; color: var(--dim);
-    border: 0; font-weight: 500; font-size: 12px;
+  /* a password field with its show / hide eye inside, at the right */
+  .pw { position: relative; flex: 1; min-width: 0; }
+  .pw input { width: 100%; }
+  .pw input[type] { padding-right: 48px; }
+  .pw .pw-eye {
+    position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; min-height: 0;
+    margin: 0; padding: 0; border: 0; background: transparent; color: var(--dim);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
   }
-  .reveal:hover { color: var(--text); }
+  .pw .pw-eye:hover { color: var(--text); }
+  .pw-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor;
+                stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* the icon says what pressing it does: struck through = hide what is showing */
+  .pw-eye[aria-pressed="false"] .slash { display: none; }
   button {
     width: 100%; margin-top: 12px; padding: 9px; border-radius: 6px; font: inherit;
     background: var(--accent); color: #07111f; border: 0; font-weight: 600; cursor: pointer;
@@ -48,11 +54,15 @@
   <form method="post" action="/login">
     <h1>WebStacker</h1>
     <p>This session is password protected.</p>
-    <div class="field">
-      <input type="password" id="pw" name="password" placeholder="Password" autofocus
-             autocomplete="current-password" aria-label="Password">
-      <button type="button" class="reveal" id="reveal" aria-pressed="false"
-              aria-controls="pw">Show</button>
+    <div class="pw">
+      <input type="text" id="pw" name="password" placeholder="Password" autofocus
+             autocomplete="current-password" aria-label="Password" autocapitalize="none" autocorrect="off" spellcheck="false">
+      <button type="button" class="pw-eye" id="reveal" aria-controls="pw"
+                aria-pressed="true" aria-label="Hide password" title="Hide password">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+            <circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/>
+          </svg></button>
     </div>
     <button type="submit">Open</button>
     {{MESSAGE}}
@@ -62,8 +72,9 @@
   reveal.addEventListener("click", () => {
     const show = pw.type === "password";
     pw.type = show ? "text" : "password";
-    reveal.textContent = show ? "Hide" : "Show";
     reveal.setAttribute("aria-pressed", show);
+    reveal.title = show ? "Hide password" : "Show password";
+    reveal.setAttribute("aria-label", reveal.title);
     pw.focus();
   });
 </script>
