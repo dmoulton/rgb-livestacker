@@ -114,10 +114,10 @@
     <p class="dim" id="gate-help"></p>
     <div class="row">
       <div class="pw grow">
-        <input type="text" id="gate-pw" aria-label="Control password"
+        <input type="password" id="gate-pw" aria-label="Control password"
                placeholder="Control password" autocapitalize="none" autocorrect="off" spellcheck="false">
         <button type="button" class="pw-eye" data-reveal="gate-pw" aria-controls="gate-pw"
-                aria-pressed="true" aria-label="Hide password" title="Hide password">
+                aria-pressed="false" aria-label="Show password" title="Show password">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
             <circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/>
@@ -300,6 +300,7 @@ async function showGate() {
   if (me.signed_in) { showApp(); return; }
   setup = !me.configured;
   $("gate").hidden = false;
+  reveal($("gate-pw"), document.querySelector('[data-reveal="gate-pw"]'), false);
   $("gate-title").textContent = setup ? "Set a control password" : "Sign in";
   const elsewhere = setup && !me.local;
   $("gate-help").textContent = elsewhere
@@ -318,15 +319,17 @@ $("gate").addEventListener("submit", async (e) => {
     showApp();
   } catch (err) { say(err.message); }
 });
-document.addEventListener("click", (e) => {
-  const eye = e.target.closest("[data-reveal]");     // (the click lands on the icon)
-  if (!eye) return;
-  const input = $(eye.dataset.reveal);
-  const show = input.type === "password";
+function reveal(input, eye, show) {
   input.type = show ? "text" : "password";
   eye.setAttribute("aria-pressed", show);
   eye.title = show ? "Hide password" : "Show password";
   eye.setAttribute("aria-label", eye.title);
+}
+document.addEventListener("click", (e) => {
+  const eye = e.target.closest("[data-reveal]");     // (the click lands on the icon)
+  if (!eye) return;
+  const input = $(eye.dataset.reveal);
+  reveal(input, eye, input.type === "password");
 });
 $("signout").addEventListener("click", async () => {
   try { await call("/api/logout", {}); } catch (_) {}
@@ -376,12 +379,13 @@ for (const [who, title] of PASSWORDS) {
     if (!input.value) return;
     if (await change("/api/passwords", { [who]: input.value })) input.value = "";
   });
-  const reveal = document.querySelector(".pw-eye").cloneNode(true);  // the same eye
-  reveal.dataset.reveal = input.id;
-  reveal.setAttribute("aria-controls", input.id);
+  const eye = document.querySelector(".pw-eye").cloneNode(true);     // the same eye
+  eye.dataset.reveal = input.id;
+  eye.setAttribute("aria-controls", input.id);
+  reveal(input, eye, true);
   $("passwords").append(
     el("label", { className: "field" }, title),
-    el("div", { className: "row" }, el("div", { className: "pw grow" }, input, reveal),
+    el("div", { className: "row" }, el("div", { className: "pw grow" }, input, eye),
       el("button", { type: "button", id: `${who}-remove`,
                      onclick: () => change("/api/passwords", { [who]: "" }) }, "Remove")));
 }
