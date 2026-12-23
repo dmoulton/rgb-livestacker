@@ -19,8 +19,8 @@
     background: var(--bg); color: var(--text);
     font: 15px/1.45 -apple-system, Segoe UI, Roboto, sans-serif;
   }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  h1 { font-size: 18px; margin: 4px 0 12px; }
+  header { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px; }
+  h1 { font-size: 18px; margin: 0 auto 0 0; }        /* pushes the rest to the right */
   h2, summary { font-size: 12px; text-transform: uppercase; letter-spacing: .8px;
                 color: var(--dim); font-weight: 600; }
   h2 { margin: 0 0 10px; }
@@ -91,12 +91,22 @@
                 stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   /* the icon says what pressing it does: struck through = hide what is showing */
   .pw-eye[aria-pressed="false"] .slash { display: none; }
+  #signout { width: 44px; padding: 0; margin-right: -10px; border: 0;
+             background: transparent; color: var(--dim); }
+  #signout:hover { color: var(--text); }
+  #signout svg { width: 22px; height: 22px; fill: none; stroke: currentColor;
+                 stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
 </head>
 <body>
   <header>
     <h1>WebStacker control</h1>
     <span class="dim" id="conn"></span>
+    <button type="button" id="signout" aria-label="Sign out" title="Sign out" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M16 8l4 4-4 4"/>
+        <path d="M20 12H10"/>
+      </svg></button>
   </header>
 
   <form class="card" id="gate" hidden>
@@ -208,7 +218,6 @@
       <pre id="log"></pre>
     </details>
 
-    <button type="button" id="signout">Sign out</button>
   </main>
 
   <div id="browser" role="dialog" aria-label="Choose a folder" hidden>
@@ -282,6 +291,7 @@ async function change(path, body) {
 let setup = false;
 async function showGate() {
   $("app").hidden = true;
+  $("signout").hidden = true;
   $("browser").hidden = true;
   let me;
   try { me = await (await fetch("/api/me", { cache: "no-store" })).json(); }
@@ -326,6 +336,7 @@ $("signout").addEventListener("click", async () => {
 function showApp() {
   $("gate").hidden = true;
   $("app").hidden = false;
+  $("signout").hidden = false;
   since = 0;
   $("log").replaceChildren();
   poll();
