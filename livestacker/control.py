@@ -37,7 +37,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .server import (ICONS, SESSION_HOURS, WEB_ROOT, _cookie_value, _Gate,
+from .server import (ICONS, SESSION_HOURS, WEB_ROOT, _cookie_value, _Gates,
                      _WebServer)
 from .session import (LIMIT_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
                       load_settings, parse_activity, parse_viewers, save_settings,
@@ -100,7 +100,7 @@ class Controller:
             new = [str(Path(r).expanduser().resolve()) for r in roots]
             self._secret["roots"] = known + [r for r in new if r not in known]
             self._write_control()
-        self._gate = _Gate()
+        self._gate = _Gates()
         self._sessions: dict[str, float] = {}
         # passwords for the stacker itself: held in memory, like the window's
         self.viewer_password = ""
@@ -141,16 +141,16 @@ class Controller:
             self._secret.update(salt=salt, hash=self._hash(password, salt))
             self._write_control()
 
-    def check_password(self, candidate: str) -> str:
+    def check_password(self, candidate: str, who: str = "local") -> str:
         """'ok', 'bad' or 'locked'."""
         with self.lock:
-            if self._gate.locked:
+            if self._gate.locked(who):
                 return "locked"
             if self.configured and hmac.compare_digest(
                     self._hash(candidate, self._secret["salt"]), self._secret["hash"]):
-                self._gate.passed()
+                self._gate.passed(who)
                 return "ok"
-            self._gate.failed()
+            self._gate.failed(who)
             return "bad"
 
     def new_session(self) -> str:
@@ -628,7 +628,8 @@ def make_handler(controller: Controller):
                 self._json(200, {"ok": True},
                            self._cookie(controller.new_session(), life))
             elif path == "/api/login":
-                result = controller.check_password(str(body.get("password", "")))
+                result = controller.check_password(str(body.get("password", "")),
+                                                   self.client_address[0])
                 if result == "ok":
                     self._json(200, {"ok": True},
                                self._cookie(controller.new_session(), life))

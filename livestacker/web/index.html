@@ -116,6 +116,8 @@
   td:last-child { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
   .chan-R { color: #ff6b6b; } .chan-G { color: #59d98b; } .chan-B { color: #5aa9ff; }
   #conn { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  #elsewhere { font-size: 13px; color: var(--dim); margin: 0 0 8px; }
+  #elsewhere button { margin-left: 6px; }
   #conn.ok::before { content: "● "; color: #59d98b; }
   #conn.down::before { content: "● "; color: #ff6b6b; }
   #count { display: none; }          /* frame count beside the name: phones only */
@@ -222,6 +224,8 @@
       </div>
     </header>
     <div id="activity" hidden></div>
+    <div id="elsewhere" hidden>This view was opened somewhere else.
+      <button type="button" id="use-here">Use it here</button></div>
     <div id="cal-warn" hidden></div>
 
     <div id="hostbar" hidden>
@@ -926,14 +930,24 @@ function connect() {
   ws = new WebSocket(`${scheme}://${location.host}/ws`);
   ws.binaryType = "blob";
   ws.onopen = () => {
+    $("elsewhere").hidden = true;
     $("conn").className = "ok"; $("conn").textContent = "live";
     sendNow();            // (re)introduce this browser's own display settings
   };
   ws.onclose = (ev) => {
     $("conn").className = "down";
-    // 1013 = the server is at its viewer limit: it keeps trying until a seat is free
-    $("conn").textContent = ev && ev.code === 1013 ? "full — retrying" : "disconnected — retrying";
     clearTimeout(reconnectTimer);
+    // 4001 = this device or browser opened the view again, and that one has taken
+    // over. Retrying would just snatch it back and forth, so wait to be asked
+    if (ev && ev.code === 4001) {
+      $("conn").textContent = "paused";
+      $("elsewhere").hidden = false;
+      return;
+    }
+    // 1013 = the server is at its viewer limit: it keeps trying until a seat is free
+    $("conn").textContent = ev && ev.code === 1013 ? "full — retrying"
+      : ev && ev.code === 4002 ? "too many from your network — retrying"
+      : "disconnected — retrying";
     reconnectTimer = setTimeout(connect, 1500);
   };
   ws.onmessage = (ev) => {
@@ -945,6 +959,7 @@ function connect() {
   };
 }
 
+$("use-here").addEventListener("click", () => { $("elsewhere").hidden = true; connect(); });
 restoreParams();
 reflectValues();
 connect();

@@ -115,7 +115,7 @@ the two match. Zoom and position are never copied. If you are signed in on two
 devices (possible from the login page), the one you changed last wins. The host password must differ from the
 viewer password; on the login page it lets you in and makes you host in one go.
 Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
-a while (without affecting viewers), so sign in before sharing a public link.
+a while, for whoever made them; viewers aren't affected.
 
 **Password (optional).** Type one into the launcher's *Password* box (not saved;
 it is asked for again at each launch). With a password set, a browser sees a
@@ -123,25 +123,46 @@ login page first (with a Show/Hide button for what it types), and the page, the
 PNG download and the live connection all need it. A login lasts 24 hours in that
 browser, or until you press **Sign out** (which also cuts that login's live
 connection) or restart the stacker. Any password is accepted, with no length or
-content rules, but guessing is throttled: five wrong tries in a row lock logins
-out for 30 seconds, then 1 minute, 2, 4 ... up to an hour (a correct login resets
-it; restarting the stacker clears a lockout). From the command line, set the
+content rules, but guessing is throttled: five wrong tries lock that visitor
+out for 30 seconds, then 1 minute, 2, 4 ... up to an hour (restarting the stacker
+clears a lockout). Other visitors are not affected, unless 100 wrong tries arrive
+within 10 minutes, which pauses all sign-ins for a minute. With a host password
+set, getting the viewer password right does not reset the count. From the command line, set the
 `LIVESTACK_PASSWORD` environment variable instead (a flag would show in process
 listings). With no password, nothing is asked.
 
 Over plain `http://` the password travels as text, so on a LAN anyone watching
 the network can read it; over an `https://` tunnel (localhost.run) it is
 encrypted, and the login cookie is marked Secure there. Use the https address
-only. With a password set, the raw websocket port is bound to this machine only;
-browsers reach it through the web port. The tunnel service terminates the
-encryption on its own servers, so it can in principle see what passes through.
+only. The raw websocket port is bound to this machine only; browsers reach it
+through the web port. The tunnel service terminates the encryption on its own
+servers, so it can in principle see what passes through.
+
+**One view each.** On your own network, each device has one live view: opening
+it again (another tab or browser) moves it there, and the old one says so and
+waits, with a **Use it here** button. Through a Cloudflare tunnel, where many
+people can share an address, it is one per browser and at most four per address.
+This relies on phones reaching the computer directly; behind a second router that
+hides their addresses, they would all count as one device.
+
+**Public star party.** No viewer password, a host password, *Share on local
+network* ticked, and *Max browsers* raised to the crowd you expect. Give the
+Wi-Fi a password of its own: the pages are plain http, so on an open network
+others can read the host and control passwords as you type them.
+
+**Public internet (Cloudflare).** `cloudflared tunnel --url http://localhost:8080`
+prints an https address. Set both passwords, and forward the web port only, never
+the control page's. Per-visitor lockouts and limits use the address Cloudflare
+reports; other tunnels don't say who is who, so their visitors share one lockout.
 
 Other protections, on whether or not a password is set: connections that go quiet
 for 10 seconds are dropped; at most 16 live browsers (the launcher's *Max browsers* box, 1 to 500; it can
 be changed while the stacker is running and takes effect for the next browser,
-and the launcher shows "3 of 16 browsers connected"), a matching number of web
-connections, and 2 full-size PNG downloads are served at once (extra ones are turned away and can
-retry); only the stacker's own page is served (no file browsing); responses carry
+and the launcher shows "3 of 16 browsers connected"), and a matching number of web
+connections; one viewer's slider moves are redrawn a few times a second at most,
+less for full-size pictures; each visitor can fetch one full-size PNG at a time,
+2 are rendered and 8 sent at once (extra ones are turned away and can retry);
+other websites can't open the live connection; wrong passwords are logged; only the stacker's own page is served (no file browsing); responses carry
 a strict content-security policy and the usual anti-framing / no-sniff headers;
 and the browser is sent file names, never your folder paths.
 

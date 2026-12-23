@@ -30,6 +30,7 @@ import asyncio
 import hashlib
 import hmac
 import http.server
+import ipaddress
 import json
 import logging
 import queue
@@ -70,14 +71,31 @@ LOGIN_MAX_FAILS = 5                   # wrong passwords in a row before a lockou
 LOGIN_LOCKOUT_S = 30                  # first lockout; each further one doubles it...
 LOGIN_LOCKOUT_MAX_S = 3600            # ...up to this
 # tunnel hosts that are https-only: a login cookie for them is always marked Secure
-HTTPS_ONLY_SUFFIXES = (".lhr.life", ".localhost.run")
+HTTPS_ONLY_SUFFIXES = (".lhr.life", ".localhost.run", ".trycloudflare.com")
+VISITOR_COOKIE = "ls_visitor"         # tells one browser from another (not a login)
+# wrong passwords from everyone together that pause all sign-ins for a moment:
+# the backstop against guessing from many addresses at once
+GATE_TOTAL_FAILS = 100
+GATE_TOTAL_WINDOW_S = 600
+GATE_TOTAL_PAUSE_S = 60
+GATES_KEPT = 2000                     # visitors with wrong guesses remembered
+# Through a tunnel, several people can share one address (a household, a mobile
+# network), so allow a few live views from it. On the local network it is one.
+VIEWS_PER_TUNNEL_ADDRESS = 4
+REPLACED = 4001                       # websocket close: opened again elsewhere
+CROWDED = 4002                        # websocket close: too many from one address
+# a browser's own changes are rendered at most this often, and less often the
+# longer its pictures take, so that one viewer cannot keep the computer busy
+RENDER_GAP_S = 0.15
+RENDER_SHARE = 3.0
 HTTP_TIMEOUT_S = 10                   # drop a connection that sends nothing for this long
 MAX_VIEWERS = 16                      # simultaneous live browsers (the default; settable)
 VIEWERS_LIMITS = (1, 500)             # the range the limit may be set to
 # Web connections allowed on top of the live viewers' own (each one holds a
 # connection open): page loads, logins, downloads. The total follows the viewer limit.
 HTTP_EXTRA_CONNECTIONS = 48
-SNAPSHOTS_AT_ONCE = 2                 # full-size PNG renders / downloads at a time
+SNAPSHOTS_AT_ONCE = 2                 # full-size PNG renders at a time
+DOWNLOADS_AT_ONCE = 8                 # ... and being sent (one per visitor)
 
 
 def params_from_query(query: str) -> StretchParams:
@@ -208,6 +226,41 @@ def _matches(candidate: str, secret: str) -> bool:
                                hashlib.sha256(secret.encode()).digest())
 
 
+def _visitor_address(peer: str, headers) -> tuple[str, str]:
+    """(how someone got here, their address). "lan": straight over the network.
+    "tunnel": through cloudflared on this computer, which says who they are.
+    "local": this computer, or some other tunnel that doesn't say."""
+    try:
+        if not ipaddress.ip_address(peer).is_loopback:
+            return "lan", peer        # (their headers are their own claim: ignored)
+        said = headers.get("CF-Connecting-IP", "").strip()
+        if not said:
+            return "local", "local"
+        address = ipaddress.ip_address(said)
+    except ValueError:
+        return "local", "local"
+    if address.version == 6:          # one household has a whole /64 to pick from
+        return "tunnel", str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return "tunnel", str(address)
+
+
+def _viewer_key(via: str, address: str, visitor: str | None) -> str | None:
+    """What counts as "the same person" for one-at-a-time limits. On the local
+    network that is the device; elsewhere the browser."""
+    if via == "lan":
+        return "ip:" + address
+    if visitor:
+        return "browser:" + visitor
+    return "ip:" + address if via == "tunnel" else None
+
+
+def _same_origin(origin: str, host: str) -> bool:
+    """Was a websocket opened by our own page? (No Origin: not a browser.)"""
+    def plain(netloc: str) -> str:
+        return re.sub(r":(80|443)$", "", netloc.strip().lower())
+    return not origin or plain(urlparse(origin).netloc) == plain(host)
+
+
 class _Gate:
     """Slows down password guessing: a few wrong ones in a row lock it for a
     while. The caller holds the lock."""
@@ -216,6 +269,7 @@ class _Gate:
         self.fails = 0
         self.lockouts = 0                 # consecutive lockouts (each lasts longer)
         self.locked_until = 0.0
+        self.last = 0.0                   # when the latest wrong one was
 
     @property
     def locked(self) -> bool:
@@ -225,6 +279,10 @@ class _Gate:
         self.fails = self.lockouts = 0
 
     def failed(self) -> None:
+        now = time.time()
+        if now - max(self.last, self.locked_until) > LOGIN_LOCKOUT_MAX_S:
+            self.fails = self.lockouts = 0        # long ago: forgotten
+        self.last = now
         self.fails += 1
         if self.fails >= LOGIN_MAX_FAILS:
             # lock out for longer each time, so a short password can't simply
@@ -233,6 +291,38 @@ class _Gate:
             self.lockouts += 1
             self.locked_until = time.time() + min(
                 LOGIN_LOCKOUT_S * 2 ** (self.lockouts - 1), LOGIN_LOCKOUT_MAX_S)
+
+
+class _Gates:
+    """A lockout for each visitor, so a stranger's wrong guesses don't lock out
+    everyone else, plus a short pause for all if guesses pour in from many
+    addresses. The caller holds the lock."""
+
+    def __init__(self):
+        self._each: dict[str, _Gate] = {}
+        self._recent: list[float] = []    # everyone's latest wrong guesses
+        self.paused_until = 0.0
+
+    def gate(self, who: str) -> _Gate:
+        return self._each.setdefault(who, _Gate())
+
+    def locked(self, who: str) -> bool:
+        gate = self._each.get(who)
+        return time.time() < self.paused_until or bool(gate and gate.locked)
+
+    def passed(self, who: str) -> None:
+        self._each.pop(who, None)
+
+    def failed(self, who: str) -> None:
+        now = time.time()
+        if who not in self._each and len(self._each) >= GATES_KEPT:
+            del self._each[min(self._each, key=lambda w: self._each[w].last)]
+        self.gate(who).failed()
+        self._recent = [t for t in self._recent if now - t < GATE_TOTAL_WINDOW_S]
+        self._recent.append(now)
+        if len(self._recent) >= GATE_TOTAL_FAILS:
+            self.paused_until = now + GATE_TOTAL_PAUSE_S
+            self._recent.clear()
 
 
 class LiveStacker:
@@ -254,13 +344,14 @@ class LiveStacker:
         self.on_viewers = None            # optional callback(n): live browser count changed
         self.password = password          # "" = no password, open to anyone
         self._sessions: dict[str, float] = {}      # login cookie -> expiry time
-        self._gate = _Gate()              # wrong guesses at the login page
+        self._gate = _Gates()             # wrong guesses at the login page
         self.host_password = host_password        # "" = there is no host
         self._host_sessions: dict[str, float] = {}     # host cookie -> expiry time
-        self._host_gate = _Gate()         # (separate: it can't lock viewers out)
+        self._host_gate = _Gates()        # (separate: it can't lock viewers out)
         self.host_view: StretchParams | None = None    # the host's latest settings
         self._relays: dict[str, set] = {}          # login cookie -> its live sockets
         self._snapshots = threading.BoundedSemaphore(SNAPSHOTS_AT_ONCE)
+        self._downloading: set[str] = set()        # visitors fetching a PNG now
         self._auth_lock = threading.Lock()
         self.host = host
         self.ws_port = ws_port
@@ -276,6 +367,9 @@ class LiveStacker:
         # event-loop thread, read by the worker threads, hence the lock.
         self._clients: dict = {}
         self._dirty: set = set()           # clients owed a fresh render
+        self._who: dict = {}               # client -> (key, via, address)
+        self._not_before: dict = {}        # client -> earliest next render for it
+        self._closing: set = set()         # replaced connections being closed
         self._clients_lock = threading.Lock()
         self._render_wake = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -287,37 +381,38 @@ class LiveStacker:
     # -- password protection ------------------------------------------------
 
     def _ws_host(self) -> str:
-        """Where the websocket server listens. With a password it is local only:
-        the only way in from outside is the web port's /ws relay, which checks
-        the login cookie — otherwise the raw port would bypass the password."""
-        if self.password:
-            return "127.0.0.1"
-        return self.host
+        """Where the websocket server listens: this computer only. Browsers come
+        in through the web port's /ws relay, which checks the login and says who
+        they are; the raw port would bypass both."""
+        return "127.0.0.1"
 
-    def check_login(self, candidate: str) -> str:
+    def check_login(self, candidate: str, who: str = "local") -> str:
         """The login page: 'ok', 'host' (that was the host password, which lets
-        you in too), 'bad' or 'locked' (too many wrong guesses in a row)."""
+        you in too), 'bad' or 'locked' (too many wrong guesses)."""
         with self._auth_lock:
-            if self._gate.locked:
+            if self._gate.locked(who):
                 return "locked"
             if self.host_password and _matches(candidate, self.host_password):
-                self._gate.passed()
+                self._gate.passed(who)
                 return "host"
             if _matches(candidate, self.password):
-                self._gate.passed()
+                # With a host password, the viewer's one (which may be public)
+                # must not wipe the count, or it would buy endless host guesses
+                if not self.host_password:
+                    self._gate.passed(who)
                 return "ok"
-            self._gate.failed()
+            self._gate.failed(who)
             return "bad"
 
-    def check_host(self, candidate: str) -> str:
+    def check_host(self, candidate: str, who: str = "local") -> str:
         """The page's "Host sign in": 'host', 'bad' or 'locked'."""
         with self._auth_lock:
-            if self._host_gate.locked:
+            if self._host_gate.locked(who):
                 return "locked"
             if _matches(candidate, self.host_password):
-                self._host_gate.passed()
+                self._host_gate.passed(who)
                 return "host"
-            self._host_gate.failed()
+            self._host_gate.failed(who)
             return "bad"
 
     def new_host_session(self) -> str:
@@ -509,8 +604,8 @@ class LiveStacker:
 
     def _render_loop(self) -> None:
         while not self._stop.is_set():
-            if not self._render_wake.wait(0.5):
-                continue
+            # (dirty but too soon to render again: look back shortly)
+            self._render_wake.wait(0.05 if self._dirty else 0.5)
             self._render_wake.clear()
             try:
                 self._render_dirty()
@@ -524,14 +619,19 @@ class LiveStacker:
         of settings, so browsers sharing settings share the work — and send each
         browser only its own image."""
         rendered: dict = {}
+        took: dict = {}
         for ws, params in targets:
             key = _params_key(params)
             if key not in rendered:
+                started = time.monotonic()
                 try:
                     rendered[key] = self.pipeline.render_preview(params)
                 except Exception as exc:     # one browser's settings must not
                     log.warning("render failed for a browser's settings: %s", exc)
                     rendered[key] = None     # starve the others
+                took[key] = time.monotonic() - started
+            self._not_before[ws] = time.monotonic() + max(
+                RENDER_GAP_S, RENDER_SHARE * took[key])
             if rendered[key] is not None:
                 self._threadsafe(self._send_one, ws, rendered[key])
 
@@ -550,10 +650,12 @@ class LiveStacker:
 
     def _render_dirty(self) -> None:
         """A browser connected or changed its settings: refresh just those."""
+        now = time.monotonic()
         with self._clients_lock:
+            self._dirty &= self._clients.keys()
             targets = [(ws, self._clients[ws]) for ws in self._dirty
-                       if ws in self._clients]
-            self._dirty.clear()
+                       if now >= self._not_before.get(ws, 0.0)]
+            self._dirty.difference_update(ws for ws, _ in targets)
         if targets:
             self._render_and_send(targets)
 
@@ -589,25 +691,52 @@ class LiveStacker:
 
     # -- websocket handler ----------------------------------------------
 
+    def _drop(self, ws) -> None:
+        """Forget a client. The caller holds the clients lock."""
+        self._clients.pop(ws, None)
+        self._dirty.discard(ws)
+        self._who.pop(ws, None)
+        self._not_before.pop(ws, None)
+
     async def _ws_handler(self, ws) -> None:
-        with self._clients_lock:
-            full = len(self._clients) >= self.max_viewers
-            if not full:
-                self._clients[ws] = StretchParams()  # replaced by the page's own
-            total = len(self._clients)
-        if full:
-            await ws.close(1013, "too many viewers")  # 1013: try again later
-            return
         try:
             request = getattr(ws, "request", None)     # (older websockets differ)
             headers = request.headers if request else ws.request_headers
-            host_token = _cookie_value(headers.get("Cookie", ""), HOST_COOKIE)
+            cookies = headers.get("Cookie", "")
+            host_token = _cookie_value(cookies, HOST_COOKIE)
+            visitor = _cookie_value(cookies, VISITOR_COOKIE)
+            # set by the relay, which is the only way in from outside
+            via = headers.get("X-LS-Via", "local")
+            address = headers.get("X-LS-Address", "local")
         except Exception:
-            host_token = None
+            host_token, visitor, via, address = None, None, "local", "local"
+        key = _viewer_key(via, address, visitor)
+        with self._clients_lock:
+            # the newest connection wins: the same person's older one is closed
+            replaced = [c for c, w in self._who.items() if key and w[0] == key]
+            for old in replaced:
+                self._drop(old)
+            crowded = via == "tunnel" and sum(
+                1 for _, v, a in self._who.values()
+                if (v, a) == (via, address)) >= VIEWS_PER_TUNNEL_ADDRESS
+            full = len(self._clients) >= self.max_viewers
+            if not (full or crowded):
+                self._clients[ws] = StretchParams()  # replaced by the page's own
+                self._who[ws] = (key, via, address)
+            total = len(self._clients)
+        for old in replaced:              # (without waiting for it to answer)
+            task = asyncio.ensure_future(old.close(REPLACED, "opened elsewhere"))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+        if crowded:
+            await ws.close(CROWDED, "too many from your network")
+            return
+        if full:
+            await ws.close(1013, "too many viewers")  # 1013: try again later
+            return
         host = self.is_host(host_token)
         previous: StretchParams | None = None      # what this browser last sent
-        peer = getattr(ws, "remote_address", ("?",))[0]
-        log.info("client connected (%s), %d total", peer, total)
+        log.info("client connected (%s), %d total", address, total)
         self._note_viewers(total)
         try:
             await ws.send(self._status_json())
@@ -624,6 +753,8 @@ class LiveStacker:
                 if data.get("type") == "params":
                     params = StretchParams.from_json(data)
                     with self._clients_lock:
+                        if ws not in self._clients:      # replaced meanwhile
+                            break
                         self._clients[ws] = params
                     self._mark_dirty(ws)
                     if host and not self.is_host(host_token):  # signed out / expired
@@ -640,10 +771,9 @@ class LiveStacker:
             pass
         finally:
             with self._clients_lock:
-                self._clients.pop(ws, None)
-                self._dirty.discard(ws)
+                self._drop(ws)
                 left = len(self._clients)
-            log.info("client disconnected (%s), %d left", peer, left)
+            log.info("client disconnected (%s), %d left", address, left)
             self._note_viewers(left)
 
     # -- http (static + snapshot) --------------------------------------
@@ -694,6 +824,9 @@ class LiveStacker:
             def _host_token(self) -> str | None:
                 return _cookie_value(self.headers.get("Cookie", ""), HOST_COOKIE)
 
+            def _visitor(self) -> tuple[str, str]:
+                return _visitor_address(self.client_address[0], self.headers)
+
             def _authorized(self) -> bool:
                 return stacker.valid_session(self._session_token())
 
@@ -707,7 +840,8 @@ class LiveStacker:
                         f"connect-src 'self'{ws}; form-action 'self'; "
                         "base-uri 'none'; frame-ancestors 'none'")
 
-            def _send_html(self, name: str, status: int = 200, **fill: str):
+            def _send_html(self, name: str, status: int = 200,
+                           cookies: tuple = (), **fill: str):
                 nonce = secrets.token_urlsafe(16)
                 html = (WEB_ROOT / name).read_text(encoding="utf-8")
                 for key, value in fill.items():
@@ -718,6 +852,8 @@ class LiveStacker:
                 self._csp = self._page_csp(nonce)
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                for c in cookies:
+                    self.send_header("Set-Cookie", c)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -744,6 +880,12 @@ class LiveStacker:
                 if "websocket" not in self.headers.get("Upgrade", "").lower():
                     self.send_error(426, "websocket upgrade required")
                     return
+                if not _same_origin(self.headers.get("Origin", ""),
+                                    self.headers.get("Host", "")):
+                    self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n"
+                                     b"Content-Length: 0\r\n"
+                                     b"Connection: close\r\n\r\n")
+                    return
                 target = stacker._ws_host()
                 if target in ("", "0.0.0.0", "::"):
                     target = "127.0.0.1"
@@ -754,8 +896,13 @@ class LiveStacker:
                     return
                 up.settimeout(None)
                 self.connection.settimeout(None)    # a live connection may sit idle
-                head = f"GET / HTTP/1.1\r\n" + "".join(
-                    f"{k}: {v}\r\n" for k, v in self.headers.items()) + "\r\n"
+                via, address = self._visitor()
+                passed_on = [(k, " ".join(v.splitlines()))
+                             for k, v in self.headers.items()
+                             if not k.lower().startswith("x-ls-")]  # ours to set
+                passed_on += [("X-LS-Via", via), ("X-LS-Address", address)]
+                head = "GET / HTTP/1.1\r\n" + "".join(
+                    f"{k}: {v}\r\n" for k, v in passed_on) + "\r\n"
                 up.sendall(head.encode("latin-1"))
                 token = self._session_token() if stacker.password else None
                 if token:
@@ -797,7 +944,10 @@ class LiveStacker:
                     if not self._authorized():
                         self.send_error(401)
                         return
-                    result = stacker.check_host(password)
+                    who = self._visitor()[1]
+                    result = stacker.check_host(password, who)
+                    if result == "bad":
+                        log.warning("wrong host password from %s", who)
                     if result == "host":
                         stacker.end_host_session(self._host_token())
                         self._empty(204, cookies=(self._cookie(
@@ -806,7 +956,10 @@ class LiveStacker:
                         self._empty(429 if result == "locked" else 403)
                     return
 
-                result = stacker.check_login(password)
+                who = self._visitor()[1]
+                result = stacker.check_login(password, who)
+                if result == "bad":
+                    log.warning("wrong password from %s", who)
                 if result in ("ok", "host"):
                     cookies = [self._cookie(stacker.new_session(), life)]
                     if result == "host":
@@ -858,32 +1011,54 @@ class LiveStacker:
                 elif path.startswith("/snapshot"):
                     self._snapshot()
                 elif path in ("/", "/index.html"):
-                    self._send_html("index.html")
+                    new = ()
+                    if not _cookie_value(self.headers.get("Cookie", ""), VISITOR_COOKIE):
+                        new = (self._cookie(secrets.token_urlsafe(16),
+                                            30 * 24 * 3600, VISITOR_COOKIE),)
+                    self._send_html("index.html", cookies=new)
                 else:
                     self.send_error(404)              # nothing else is served
 
             def _snapshot(self):
-                # a full-size PNG is expensive to make and to hold: only a couple
-                # at once, so a burst of requests can't use up the machine
-                if not stacker._snapshots.acquire(blocking=False):
+                # a full-size PNG is expensive to make and to hold: one at a time
+                # for each visitor, and only a few in all
+                via, address = self._visitor()
+                who = _viewer_key(via, address, _cookie_value(
+                    self.headers.get("Cookie", ""), VISITOR_COOKIE)) or address
+                with stacker._auth_lock:
+                    busy = (who in stacker._downloading
+                            or len(stacker._downloading) >= DOWNLOADS_AT_ONCE)
+                    if not busy:
+                        stacker._downloading.add(who)
+                if busy:
                     self._empty(503, Retry_After="5")
                     return
                 try:
+                    self._send_snapshot()
+                finally:
+                    with stacker._auth_lock:
+                        stacker._downloading.discard(who)
+
+            def _send_snapshot(self):
+                if not stacker._snapshots.acquire(blocking=False):
+                    self._empty(503, Retry_After="5")
+                    return
+                try:       # (held for the rendering only, not for a slow download)
                     # the page puts its own display settings in the query string
                     png = stacker.pipeline.snapshot_png(
                         params_from_query(urlparse(self.path).query))
-                    if png is None:
-                        self.send_error(503, "no image yet")
-                        return
-                    self.connection.settimeout(300)    # a big file over a slow link
-                    self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
-                    self.send_header("Content-Length", str(len(png)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(png)
                 finally:
                     stacker._snapshots.release()
+                if png is None:
+                    self.send_error(503, "no image yet")
+                    return
+                self.connection.settimeout(120)    # a big file over a slow link
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(png)
 
         return Handler
 
