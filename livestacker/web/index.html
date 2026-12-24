@@ -130,7 +130,7 @@
   td { padding: 3px 0; overflow-wrap: anywhere; vertical-align: top; }
   td:last-child { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
   .chan-R { color: #ff6b6b; } .chan-G { color: #59d98b; } .chan-B { color: #5aa9ff; }
-  #conn { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  #conn { font-size: 12px; color: var(--dim); white-space: nowrap; margin-left: auto; }
   #elsewhere { font-size: 13px; color: var(--dim); margin: 0 0 8px; }
   #elsewhere button { margin-left: 6px; }
   #conn.ok::before { content: "● "; color: #59d98b; }
@@ -140,6 +140,26 @@
   #session summary { margin: 22px 0 10px; list-style: none; pointer-events: none; }
   #session summary::-webkit-details-marker { display: none; }
   #session h2 { display: inline; margin: 0; }
+
+  /* the question mark, and the screen it opens */
+  #help-open {
+    flex: none; align-self: center; width: 30px; height: 30px; min-height: 0;
+    margin: -6px -6px -6px 0; padding: 0; border: 0; background: transparent;
+    color: var(--dim); display: flex; align-items: center; justify-content: center;
+  }
+  #help-open:hover { color: var(--text); }
+  #help-open svg { width: 20px; height: 20px; fill: none; stroke: currentColor;
+                   stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #help { position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: var(--bg);
+          overscroll-behavior: contain; }
+  #help .sheet { max-width: 560px; margin: 0 auto; padding: 0 18px 32px; }
+  #help .bar { position: sticky; top: 0; display: flex; align-items: center; gap: 12px;
+               justify-content: space-between; padding: 12px 0; background: var(--bg); }
+  #help h3 { margin: 0; font-size: 17px; }
+  #help p { margin: 0; color: var(--dim); }
+  #help dl { margin: 0; }
+  #help dt { font-weight: 600; margin-top: 12px; }
+  #help dd { margin: 2px 0 0; color: var(--dim); }
 
   /* iPhone / iPad: the full-size image, for touch-and-hold "Save to Photos" */
   #saver {
@@ -156,6 +176,7 @@
     a.btn { display: inline-flex; align-items: center; }
     #zoomctl button { min-width: 44px; }
     #sidebar-toggle { width: 44px; height: 44px; font-size: 20px; }
+    #help-open { width: 44px; height: 44px; margin: -12px -12px -12px -4px; }
     input[type=range] { height: 32px; }
     .ctl { margin-bottom: 8px; }
     .row { min-height: 44px; margin-bottom: 4px; }
@@ -175,7 +196,6 @@
     #object { margin: 0; }
     #count { display: inline; color: var(--dim); }
     #object:not([hidden]) ~ .head #count::before { content: "· "; }
-    #conn { margin-left: auto; }
     body.auto .manual-only, body:not(.auto) .auto-only { display: none; }
     body.osc #channels { display: none; }      /* the count above says it */
     #session summary { pointer-events: auto; cursor: pointer;
@@ -236,6 +256,12 @@
         <h1>WebStacker</h1>
         <span id="count"></span>
         <div id="conn" class="down">connecting…</div>
+        <button type="button" id="help-open" aria-label="Help" title="What the controls do">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.4-2.8 4"/>
+            <path d="M12 17.6v.1"/>
+          </svg></button>
       </div>
     </header>
     <div id="activity" hidden></div>
@@ -330,6 +356,64 @@
     <button type="button" id="host-signout" hidden>Host sign out</button>
     <button type="button" id="signout" hidden>Sign out</button>
   </aside>
+
+  <div id="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+    <div class="sheet">
+      <div class="bar">
+        <h3 id="help-title">What the controls do</h3>
+        <button type="button" id="help-close">Close</button>
+      </div>
+      <p>The picture gets cleaner as the camera takes more shots. Whatever you change
+         here changes only your own screen.</p>
+
+      <h2>The picture</h2>
+      <dl>
+        <dt>&minus; and +</dt><dd>Zoom out and in. You can also pinch, or use a mouse wheel.</dd>
+        <dt>100%</dt><dd>Show it at full size. Drag to move around.</dd>
+        <dt>Fit</dt><dd>Show the whole picture.</dd>
+        <dt>Arrow button</dt><dd>Hide or show the controls.</dd>
+      </dl>
+
+      <h2>Brightness and colour</h2>
+      <dl>
+        <dt>Auto black &amp; midtones</dt>
+        <dd>Sets the brightness for you. Untick it to set black point and midtones yourself.</dd>
+        <dt>Auto stretch strength</dt>
+        <dd>With Auto on: how bright the sky looks. Higher shows more faint detail, and more grain.</dd>
+        <dt>Black point</dt>
+        <dd>With Auto off: slide right to make the background darker.</dd>
+        <dt>Midtones</dt>
+        <dd>With Auto off: slide left to brighten the faint and middle tones.</dd>
+        <dt>Gamma</dt>
+        <dd>Right brightens the in-between tones, left darkens them.</dd>
+        <dt>Contrast</dt>
+        <dd>Right makes darks darker and brights brighter. Too far hides faint detail.</dd>
+        <dt>Green noise (SCNR)</dt>
+        <dd>Removes stray green speckles. Space objects are rarely green.</dd>
+        <div data-for="lum-ctl">
+          <dt>Luminance (LRGB)</dt>
+          <dd>How much of the sharper, brighter detail is blended into the colour.</dd>
+        </div>
+        <div data-for="ha-ctl">
+          <dt>Include narrowband</dt>
+          <dd>Use the hydrogen-light (Ha) shots too, or ordinary colour only.</dd>
+          <dt>Ha enhance</dt>
+          <dd>Brings out glowing hydrogen gas in red.</dd>
+        </div>
+      </dl>
+
+      <h2>Keeping it</h2>
+      <dl>
+        <dt>Save full-res PNG</dt>
+        <dd>Saves the picture the way you have it set. On an iPhone or iPad, touch and
+            hold the picture that opens, then choose Save to Photos.</dd>
+        <div data-for="hostbar">
+          <dt>Get host’s view</dt>
+          <dd>Copies the presenter’s settings to your screen.</dd>
+        </div>
+      </dl>
+    </div>
+  </div>
 
   <div id="saver" role="dialog" aria-label="Save image" hidden>
     <div class="bar">
@@ -868,7 +952,23 @@ $("zoom-out").addEventListener("click", () => zoomCentre(1 / 1.4));
 $("zoom-100").addEventListener("click", () => showActual());
 $("zoom-fit").addEventListener("click", showFit);
 
+function showHelp(open) {
+  if (open) {             // explain only the controls this session actually has
+    for (const row of document.querySelectorAll("#help [data-for]")) {
+      row.hidden = $(row.dataset.for).hidden;
+    }
+  }
+  $("help").hidden = !open;
+  $(open ? "help-close" : "help-open").focus();
+  if (open) $("help").scrollTop = 0;
+}
+$("help-open").addEventListener("click", () => showHelp(true));
+$("help-close").addEventListener("click", () => showHelp(false));
 window.addEventListener("keydown", (e) => {
+  if (!$("help").hidden) {                  // the picture's keys rest meanwhile
+    if (e.key === "Escape") showHelp(false);
+    return;
+  }
   if (e.key === "Escape") { closeSaver(); return; }
   if (e.target.tagName === "INPUT") return;
   if (e.key === "\\") { toggleSidebar(); return; }
