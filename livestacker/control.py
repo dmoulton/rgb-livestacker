@@ -40,7 +40,7 @@ from urllib.parse import parse_qs, urlparse
 from .server import (ICONS, SESSION_HOURS, WEB_ROOT, _cookie_value, _Gates,
                      _WebServer)
 from .session import (LIMIT_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
-                      load_settings, parse_activity, parse_viewers, save_settings,
+                      load_settings, parse_activity, parse_viewers, parse_watching, save_settings,
                       split_existing, target_names)
 
 log = logging.getLogger("livestacker.control")
@@ -109,7 +109,7 @@ class Controller:
         self.running: dict | None = None               # {"cmd", "share", "port"}
         self.exit_code: int | None = None       # set only if it stopped by itself
         self._stopping = False
-        self.viewers = 0
+        self.viewers = self.watching = 0
         self.activity = ""
         self.lines: collections.deque = collections.deque(maxlen=LOG_LINES)
         self.seq = 0
@@ -372,7 +372,8 @@ class Controller:
                     cwd=str(Path(__file__).resolve().parent.parent))
             except OSError as exc:
                 raise Refused(f"Could not start: {exc}") from exc
-            self.proc, self.exit_code, self.viewers, self.activity = proc, None, 0, ""
+            self.proc, self.exit_code, self.activity = proc, None, ""
+            self.viewers = self.watching = 0
             self._stopping = False
             self.running = {"cmd": cmd, "share": bool(self.values["share_lan"]),
                             "port": int(self.values["web_port"])}
@@ -391,6 +392,7 @@ class Controller:
                 self.activity = activity
             elif viewers is not None:
                 self.viewers = viewers
+                self.watching = parse_watching(line) or 0
             else:
                 self._log(line)
         code = proc.wait()
@@ -399,7 +401,7 @@ class Controller:
                 # being stopped ends it with a signal: that is not a failure
                 self.proc, self.running = None, None
                 self.exit_code = None if self._stopping else code
-                self.viewers, self.activity = 0, ""
+                self.viewers, self.watching, self.activity = 0, 0, ""
 
     def _tell(self, line: str) -> None:
         proc = self.proc
@@ -446,7 +448,7 @@ class Controller:
                 "running": running,
                 "exit_code": self.exit_code,
                 "activity": self.activity,
-                "viewers": self.viewers,
+                "viewers": self.viewers, "watching": self.watching,
                 "max_viewers": limit_of(self.values["max_viewers"]),
                 "restart_needed": self._restart_needed(),
                 "settings": {k: self.values[k] for k in EDITABLE},

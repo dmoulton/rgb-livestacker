@@ -257,7 +257,8 @@ def main(argv: list[str] | None = None) -> int:
         threading.Thread(target=_watch_launcher, args=(stacker,), daemon=True).start()
         # tell the launcher how many browsers are connected (a line it reads and
         # does not show in its log)
-        stacker.on_viewers = lambda n: print(f"{VIEWERS_MARKER}{n}", flush=True)
+        stacker.on_viewers = lambda n: print(
+            f"{VIEWERS_MARKER}{n} {stacker.watching()}", flush=True)
         # ... and what it is busy building
         stacker.on_activity = lambda t: print(f"{ACTIVITY_MARKER}{t}", flush=True)
 

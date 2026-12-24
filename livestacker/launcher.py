@@ -24,7 +24,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .session import (ACTIVITY_MARKER, DEFAULTS, LIMIT_MARKER, SETTINGS,
                       VIEWERS_MARKER, add_folder, build_command, child_environment,
-                      lan_address, limit_of, parse_activity, parse_viewers,
+                      lan_address, limit_of, parse_activity, parse_viewers, parse_watching,
                       split_existing, target_names)
 
 MIN_LOG_PX = 80                   # log that must stay in view beside open sections
@@ -38,6 +38,7 @@ class Launcher:
         root.minsize(640, 560)
 
         self._viewers_n: int | None = None
+        self._watching_n: int | None = None
         self.proc: subprocess.Popen | None = None
         self._served: tuple[bool, str] | None = None     # running: (shared?, web port)
         self.log_q: "queue.Queue[str]" = queue.Queue()
@@ -438,6 +439,7 @@ class Launcher:
                 elif n is None:
                     self._append(line)
                 else:
+                    self._watching_n = parse_watching(line)
                     self._show_viewers(n)
         except queue.Empty:
             pass
@@ -491,9 +493,11 @@ class Launcher:
             self.viewers.configure(text=f"0{of} browsers connected", foreground="#888")
         else:
             full = limit is not None and n >= limit
+            watching = ("" if self._watching_n is None
+                        else f", {min(self._watching_n, n)} watching")
             self.viewers.configure(
                 text=f"● {n}{of} browser{'s' if (n != 1 or of) else ''} connected"
-                     + (" (full)" if full else ""),
+                     + watching + (" (full)" if full else ""),
                 foreground="#c80" if full else "#3a8")
 
     def _same_target(self, folders: list[str]) -> bool:

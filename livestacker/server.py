@@ -84,6 +84,9 @@ GATES_KEPT = 2000                     # visitors with wrong guesses remembered
 VIEWS_PER_TUNNEL_ADDRESS = 4
 REPLACED = 4001                       # websocket close: opened again elsewhere
 CROWDED = 4002                        # websocket close: too many from one address
+AWAY = 4003                           # websocket close: hidden, and didn't answer
+IDLE_ASK_S = 600                      # hidden this long: ask if they are watching
+IDLE_ANSWER_S = 120                   # ... and disconnect after this long without a yes
 # a browser's own changes are rendered at most this often, and less often the
 # longer its pictures take, so that one viewer cannot keep the computer busy
 RENDER_GAP_S = 0.15
@@ -368,6 +371,8 @@ class LiveStacker:
         self._clients: dict = {}
         self._dirty: set = set()           # clients owed a fresh render
         self._who: dict = {}               # client -> (key, via, address)
+        self._hidden_since: dict = {}      # client -> when its page went off screen
+        self._answer_by: dict = {}         # client asked "watching?" -> deadline
         self._not_before: dict = {}        # client -> earliest next render for it
         self._closing: set = set()         # replaced connections being closed
         self._clients_lock = threading.Lock()
@@ -640,8 +645,9 @@ class LiveStacker:
         now = time.time()
         if now - self._last_preview_at < self.cfg.min_preview_interval:
             return
-        with self._clients_lock:
-            targets = list(self._clients.items())
+        with self._clients_lock:          # (a hidden page gets one when it returns)
+            targets = [(ws, p) for ws, p in self._clients.items()
+                       if ws not in self._hidden_since]
             self._dirty.clear()           # everyone is about to be refreshed
         if not targets:
             return
@@ -653,6 +659,7 @@ class LiveStacker:
         now = time.monotonic()
         with self._clients_lock:
             self._dirty &= self._clients.keys()
+            self._dirty -= self._hidden_since.keys()
             targets = [(ws, self._clients[ws]) for ws in self._dirty
                        if now >= self._not_before.get(ws, 0.0)]
             self._dirty.difference_update(ws for ws, _ in targets)
@@ -697,6 +704,71 @@ class LiveStacker:
         self._dirty.discard(ws)
         self._who.pop(ws, None)
         self._not_before.pop(ws, None)
+        self._hidden_since.pop(ws, None)
+        self._answer_by.pop(ws, None)
+
+    def watching(self) -> int:
+        """How many connected pages are on screen."""
+        with self._clients_lock:
+            return len(self._clients) - len(self._hidden_since)
+
+    def _close_later(self, ws, code: int, reason: str) -> None:
+        """(event loop) Close a connection without waiting for it to answer."""
+        task = asyncio.ensure_future(ws.close(code, reason))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    def _set_hidden(self, ws, hidden: bool) -> None:
+        """A page went off screen, or came back."""
+        with self._clients_lock:
+            if ws not in self._clients or hidden == (ws in self._hidden_since):
+                return
+            if hidden:
+                self._hidden_since[ws] = time.monotonic()
+            else:
+                del self._hidden_since[ws]
+            total = len(self._clients)
+        if not hidden:
+            self._mark_dirty(ws)              # the latest picture, straight away
+        self._note_viewers(total)
+
+    def _still_watching(self, ws) -> None:
+        """Its "Are you watching?" was answered yes."""
+        with self._clients_lock:
+            if self._answer_by.pop(ws, None) is not None and ws in self._hidden_since:
+                self._hidden_since[ws] = time.monotonic()
+
+    def _ask_or_drop_idle(self) -> None:
+        """(event loop) Ask long-hidden pages whether anyone is watching, and
+        disconnect those that were asked and didn't say yes in time. Timed here
+        because browsers slow or freeze the timers of hidden pages."""
+        now = time.monotonic()
+        with self._clients_lock:
+            gone = [(ws, self._who[ws][2]) for ws, by in self._answer_by.items()
+                    if now >= by]
+            for ws, _ in gone:                # its place is free at once
+                self._drop(ws)
+            ask = [ws for ws, since in self._hidden_since.items()
+                   if ws not in self._answer_by and now - since >= IDLE_ASK_S]
+            for ws in ask:
+                self._answer_by[ws] = now + IDLE_ANSWER_S
+            total = len(self._clients)
+        if ask:
+            websockets.broadcast(ask, json.dumps(
+                {"type": "are_you_watching", "seconds": IDLE_ANSWER_S}))
+        for ws, address in gone:
+            log.info("client away, disconnecting (%s)", address)
+            self._close_later(ws, AWAY, "away")
+        if gone:
+            self._note_viewers(total)
+
+    async def _check_idle(self) -> None:
+        while True:
+            await asyncio.sleep(min(1.0, IDLE_ANSWER_S / 4))
+            try:
+                self._ask_or_drop_idle()
+            except Exception:
+                log.exception("idle check failed")
 
     async def _ws_handler(self, ws) -> None:
         try:
@@ -724,10 +796,8 @@ class LiveStacker:
                 self._clients[ws] = StretchParams()  # replaced by the page's own
                 self._who[ws] = (key, via, address)
             total = len(self._clients)
-        for old in replaced:              # (without waiting for it to answer)
-            task = asyncio.ensure_future(old.close(REPLACED, "opened elsewhere"))
-            self._closing.add(task)
-            task.add_done_callback(self._closing.discard)
+        for old in replaced:
+            self._close_later(old, REPLACED, "opened elsewhere")
         if crowded:
             await ws.close(CROWDED, "too many from your network")
             return
@@ -750,7 +820,11 @@ class LiveStacker:
                     data = json.loads(message)
                 except json.JSONDecodeError:
                     continue
-                if data.get("type") == "params":
+                if data.get("type") == "visibility":
+                    self._set_hidden(ws, data.get("hidden") is True)
+                elif data.get("type") == "watching":
+                    self._still_watching(ws)
+                elif data.get("type") == "params":
                     params = StretchParams.from_json(data)
                     with self._clients_lock:
                         if ws not in self._clients:      # replaced meanwhile
@@ -1111,7 +1185,11 @@ class LiveStacker:
                                     max_size=64 * 1024):
             log.info("websocket on ws://%s:%d", self.host or "localhost",
                      self.ws_port)
-            await self._finished.wait()    # forever, unless setup fails
+            idle = asyncio.ensure_future(self._check_idle())
+            try:
+                await self._finished.wait()    # forever, unless setup fails
+            finally:
+                idle.cancel()
 
     def shutdown(self) -> None:
         self._stop.set()

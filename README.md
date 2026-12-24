@@ -145,6 +145,15 @@ people can share an address, it is one per browser and at most four per address.
 This relies on phones reaching the computer directly; behind a second router that
 hides their addresses, they would all count as one device.
 
+**Are you watching?** A page that is off screen (another tab, a locked phone) is
+sent no pictures, and gets the latest one as soon as it returns. After 10 minutes
+like that it asks *Are you watching?*, and disconnects 2 minutes later unless
+**Yes** is pressed. A hidden page can't alert anyone, so most people who are away
+that long will just find it disconnected, with a **Reconnect** button. This
+applies to the host too. The server window and control page show how many of the
+connected browsers are watching; a page counts while it is on screen, whether or
+not someone is looking at it.
+
 **Public star party.** No viewer password, a host password, *Share on local
 network* ticked, and *Max browsers* raised to the crowd you expect. Give the
 Wi-Fi a password of its own: the pages are plain http, so on an open network

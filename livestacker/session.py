@@ -74,14 +74,26 @@ def parse_activity(line: str) -> str | None:
     return line[len(ACTIVITY_MARKER):].strip()
 
 
-def parse_viewers(line: str) -> int | None:
-    """The browser count from a '@@viewers N' line the server prints, else None."""
+def _viewer_numbers(line: str) -> list[int]:
+    """The numbers from a '@@viewers N W' line the server prints, else none."""
     if not line.startswith(VIEWERS_MARKER):
-        return None
+        return []
     try:
-        return max(0, int(line[len(VIEWERS_MARKER):].strip()))
+        return [max(0, int(x)) for x in line[len(VIEWERS_MARKER):].split()]
     except ValueError:
-        return None
+        return []
+
+
+def parse_viewers(line: str) -> int | None:
+    """How many browsers are connected, if this line says."""
+    numbers = _viewer_numbers(line)
+    return numbers[0] if numbers else None
+
+
+def parse_watching(line: str) -> int | None:
+    """How many of them have the page on screen, if this line says."""
+    numbers = _viewer_numbers(line)
+    return numbers[1] if len(numbers) > 1 else None
 
 
 def _covers(outer: str, inner: str) -> bool:

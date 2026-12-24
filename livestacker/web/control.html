@@ -414,7 +414,7 @@ function render(s) {
     : s.running ? "Running" : s.exit_code ? `Stopped with an error (${s.exit_code})` : "Stopped";
   $("state").className = s.running ? "on" : s.exit_code ? "bad" : "";
   $("detail").textContent = s.running
-    ? `${s.viewers} of ${s.max_viewers} browsers connected`
+    ? `${s.viewers} of ${s.max_viewers} browsers connected, ${s.watching} watching`
     : s.exit_code ? "The log below says why." : "";
   if (s.exit_code && !s.running) $("log-card").open = true;
   $("start").disabled = s.running;

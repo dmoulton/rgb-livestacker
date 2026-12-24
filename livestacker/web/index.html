@@ -161,6 +161,17 @@
   #help dt { font-weight: 600; margin-top: 12px; }
   #help dd { margin: 2px 0 0; color: var(--dim); }
 
+  /* "Are you watching?", and what follows if not */
+  #ask { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center;
+         justify-content: center; padding: 16px; background: rgba(5, 7, 11, .7); }
+  #ask .box { width: 100%; max-width: 340px; padding: 20px; text-align: center;
+              background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #ask h3 { margin: 0 0 6px; font-size: 18px; }
+  #ask p { margin: 0 0 16px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #ask .buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  #ask button { min-width: 110px; min-height: 44px; }
+  #ask-yes, #ask-back { border-color: var(--accent); color: var(--accent); }
+
   /* iPhone / iPad: the full-size image, for touch-and-hold "Save to Photos" */
   #saver {
     position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
@@ -412,6 +423,19 @@
           <dd>Copies the presenter’s settings to your screen.</dd>
         </div>
       </dl>
+    </div>
+  </div>
+
+  <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-title"
+       aria-describedby="ask-text" hidden>
+    <div class="box">
+      <h3 id="ask-title">Are you watching?</h3>
+      <p id="ask-text"></p>
+      <div class="buttons">
+        <button type="button" id="ask-yes">Yes</button>
+        <button type="button" id="ask-leave">Disconnect me</button>
+        <button type="button" id="ask-back" hidden>Reconnect</button>
+      </div>
     </div>
   </div>
 
@@ -688,7 +712,8 @@ function renderStatus(s) {
   const object = s.object || "";
   $("object").textContent = object;
   $("object").hidden = !object;
-  document.title = object ? `${object} — WebStacker` : "WebStacker";
+  pageTitle = object ? `${object} — WebStacker` : "WebStacker";
+  showTitle();
   $("save").download = saveName(object);
   $("signout").hidden = !s.auth;          // only when a password is set
   $("lum-ctl").hidden = !s.luminance;
@@ -965,6 +990,7 @@ function showHelp(open) {
 $("help-open").addEventListener("click", () => showHelp(true));
 $("help-close").addEventListener("click", () => showHelp(false));
 window.addEventListener("keydown", (e) => {
+  if (!$("ask").hidden) return;
   if (!$("help").hidden) {                  // the picture's keys rest meanwhile
     if (e.key === "Escape") showHelp(false);
     return;
@@ -1048,6 +1074,67 @@ function foldSession() {
 phone.addEventListener("change", foldSession);
 foldSession();
 
+/* ---- is anyone watching? ------------------------------------------------ */
+// The page says when it goes off screen. After a while hidden the server asks,
+// and it is the server that disconnects if nobody answers
+let pageTitle = "WebStacker", askUntil = 0, askTimer;
+function showTitle() {
+  // a hidden tab can't show the question, but its title can
+  document.title = askUntil ? pageTitle.replace(/^(.* — )?/, "Are you watching? — ")
+                            : pageTitle;
+}
+function tellVisibility() {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({ type: "visibility", hidden: document.hidden }));
+  }
+}
+document.addEventListener("visibilitychange", () => { tellVisibility(); countDown(); });
+function countDown() {
+  if (!askUntil) return;
+  const left = Math.max(0, Math.ceil((askUntil - Date.now()) / 1000));
+  $("ask-text").textContent =
+    `Disconnecting in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+function closeAsk() {
+  askUntil = 0;
+  clearInterval(askTimer);
+  $("ask").hidden = true;
+  showTitle();
+}
+function showBox(title, asking) {
+  $("ask-title").textContent = title;
+  $("ask-yes").hidden = $("ask-leave").hidden = !asking;
+  $("ask-back").hidden = asking;
+  $("ask").hidden = false;
+  $(asking ? "ask-yes" : "ask-back").focus();
+}
+function askIfWatching(seconds) {
+  closeAsk();
+  askUntil = Date.now() + seconds * 1000;
+  askTimer = setInterval(countDown, 500);
+  countDown();
+  showBox("Are you watching?", true);
+  showTitle();
+}
+function disconnected(why) {          // on purpose: stay that way until asked
+  closeAsk();
+  clearTimeout(reconnectTimer);
+  $("conn").className = "down";
+  $("conn").textContent = "disconnected";
+  $("ask-text").textContent = why;
+  showBox("Disconnected", false);
+}
+$("ask-yes").addEventListener("click", () => {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "watching" }));
+  closeAsk();
+});
+$("ask-leave").addEventListener("click", () => {
+  ws.onclose = ws.onmessage = null;
+  ws.close();
+  disconnected("You disconnected this view.");
+});
+$("ask-back").addEventListener("click", () => { closeAsk(); connect(); });
+
 function connect() {
   // same origin, same port as the page (the server relays /ws), so a tunnel or
   // reverse proxy that forwards only the web port works, and https -> wss
@@ -1057,11 +1144,17 @@ function connect() {
   ws.onopen = () => {
     $("elsewhere").hidden = true;
     $("conn").className = "ok"; $("conn").textContent = "live";
+    tellVisibility();     // first: no picture is wanted for a page off screen
     sendNow();            // (re)introduce this browser's own display settings
   };
   ws.onclose = (ev) => {
     $("conn").className = "down";
     clearTimeout(reconnectTimer);
+    closeAsk();                       // a question goes with its connection
+    if (ev && ev.code === 4003) {
+      disconnected("You were away, so this view was disconnected.");
+      return;
+    }
     // 4001 = this device or browser opened the view again, and that one has taken
     // over. Retrying would just snatch it back and forth, so wait to be asked
     if (ev && ev.code === 4001) {
@@ -1081,6 +1174,7 @@ function connect() {
     if (msg.type === "status") renderStatus(msg);
     else if (msg.type === "you") { isHost = msg.host; renderHost(); }
     else if (msg.type === "host_view") { hostView = msg.view; renderHost(); }
+    else if (msg.type === "are_you_watching") askIfWatching(msg.seconds);
   };
 }
 
