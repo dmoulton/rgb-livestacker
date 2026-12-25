@@ -85,6 +85,7 @@ VIEWS_PER_TUNNEL_ADDRESS = 4
 REPLACED = 4001                       # websocket close: opened again elsewhere
 CROWDED = 4002                        # websocket close: too many from one address
 AWAY = 4003                           # websocket close: hidden, and didn't answer
+MESSAGE_MAX = 140                     # characters in the host's message to viewers
 IDLE_ASK_S = 300                      # hidden this long: ask if they are watching
 IDLE_ANSWER_S = 300                   # ... and disconnect after this long without a yes
 # a browser's own changes are rendered at most this often, and less often the
@@ -352,6 +353,8 @@ class LiveStacker:
         self._host_sessions: dict[str, float] = {}     # host cookie -> expiry time
         self._host_gate = _Gates()        # (separate: it can't lock viewers out)
         self.host_view: StretchParams | None = None    # the host's latest settings
+        self.message: dict | None = None       # the host's banner: {"id", "text"}
+        self.on_message = None                 # optional callback(message or None)
         self._relays: dict[str, set] = {}          # login cookie -> its live sockets
         self._snapshots = threading.BoundedSemaphore(SNAPSHOTS_AT_ONCE)
         self._downloading: set[str] = set()        # visitors fetching a PNG now
@@ -510,7 +513,8 @@ class LiveStacker:
                            "activity": self.activity,
                            "host_enabled": bool(self.host_password),
                            "host_signed_in": self.host_signed_in(),
-                           "host_view": _view_of(view) if view else None})
+                           "host_view": _view_of(view) if view else None,
+                           "message": self.message})
 
     def _set_host_view(self, params: StretchParams) -> None:
         """(event loop) The host's settings changed: tell every browser."""
@@ -519,6 +523,38 @@ class LiveStacker:
             return
         self.host_view = view
         self._broadcast_text(json.dumps({"type": "host_view", "view": _view_of(view)}))
+
+    @staticmethod
+    def _clean_message(text) -> str:
+        """One line of plain text, not too long."""
+        kept = "".join(c for c in " ".join(str(text).split())
+                       if c.isprintable() or c == "\u200d")    # (joins some emoji)
+        return kept[:MESSAGE_MAX].strip()
+
+    def set_message(self, text) -> None:
+        """The host's banner for every viewer; empty takes it down. Sending the
+        same words again counts as new, so it comes back for those who closed it."""
+        text = self._clean_message(text)
+        self.message = ({"id": int(time.time() * 1000), "text": text}
+                        if text else None)
+        log.info("message to viewers %s", "set" if text else "cleared")
+        if self.on_message is not None:
+            try:
+                self.on_message(self.message)
+            except Exception:
+                pass
+        self._broadcast_status()
+
+    def restore_message(self, saved: str) -> None:
+        """Put back the banner that was up before a restart (JSON, as given to
+        `on_message`)."""
+        try:
+            data = json.loads(saved)
+            number, text = int(data["id"]), self._clean_message(data["text"])
+        except (ValueError, TypeError, KeyError):
+            return
+        if text:
+            self.message = {"id": number, "text": text}
 
     def _set_activity(self, text: str) -> None:
         self.activity = text
@@ -832,6 +868,9 @@ class LiveStacker:
                     self._set_hidden(ws, data.get("hidden") is True)
                 elif data.get("type") == "watching":
                     self._still_watching(ws)
+                elif data.get("type") == "message":
+                    if self.is_host(host_token):         # the host, still signed in
+                        self.set_message(data.get("text", ""))
                 elif data.get("type") == "params":
                     params = StretchParams.from_json(data)
                     with self._clients_lock:

@@ -77,6 +77,21 @@
   #host-get { width: 100%; }
   #host-get:disabled { opacity: .6; cursor: default; border-color: var(--line); }
   #host-note { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+  /* the host's message: typed here, shown across the top of everyone's picture */
+  #say-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  #say-text { flex-basis: 100%; min-width: 0; padding: 8px 10px; font: inherit;
+              font-size: 16px;      /* smaller makes iPhones zoom in on it */
+              color: inherit; background: var(--bg); border: 1px solid var(--line);
+              border-radius: 6px; }
+  #say-form button { flex: 1; }
+  #say-clear:disabled { opacity: .5; cursor: default; }
+  #banner { position: absolute; top: 8px; left: 8px; right: 48px; z-index: 5;
+            display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px;
+            background: #3a2f10; border: 1px solid #f0c060; border-radius: 8px;
+            color: #ffe7b0; font-size: 15px; }
+  #banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #banner button { flex: none; min-width: 40px; min-height: 36px; padding: 0;
+                   border: 0; background: none; color: inherit; font-size: 22px; }
   #host-form { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
   #host-form .pw { flex-basis: 100%; }      /* a line to itself */
   #host-pw {                       /* 16px: smaller makes iPhones zoom in on it */
@@ -228,6 +243,7 @@
     #viewport { bottom: var(--bar); padding: 4px; }
     #zoomctl { left: 8px; bottom: 4px; }
     #sidebar-toggle { top: auto; bottom: 8px; transform: rotate(90deg); }
+    #banner { right: 8px; }                  /* the arrow has moved down */
     aside {
       width: auto; flex: 1; min-height: 0;
       border-left: 0; border-top: 1px solid var(--line);
@@ -249,6 +265,10 @@
     <div id="viewport">
       <img id="preview" alt="" hidden>
       <div id="empty">Waiting for the first stacked frame…</div>
+    </div>
+    <div id="banner" role="status" hidden>
+      <span id="banner-text"></span>
+      <button type="button" id="banner-close" aria-label="Close message">&times;</button>
     </div>
     <button id="sidebar-toggle" title="Hide / show the panel">›</button>
     <div id="zoomctl">
@@ -284,6 +304,12 @@
       <button type="button" id="host-get">Get host’s view</button>
     </div>
     <div id="host-note" hidden>You are the host. Viewers can copy your settings.</div>
+    <form id="say-form" hidden>
+      <input type="text" id="say-text" maxlength="140" autocomplete="off"
+             placeholder="Message to viewers" aria-label="Message to viewers">
+      <button type="submit">Send</button>
+      <button type="button" id="say-clear" disabled>Clear</button>
+    </form>
 
     <h2>Display stretch (linked)</h2>
     <div class="row">
@@ -615,6 +641,7 @@ function renderHost() {
     $("host-get").textContent = same ? "Showing host’s view" : "Get host’s view";
   }
   $("host-note").hidden = !isHost;
+  $("say-form").hidden = !isHost;
   // only offered while nobody is the host
   const offer = hostEnabled && !hostSignedIn && !isHost;
   if (!offer) $("host-form").hidden = true;
@@ -775,6 +802,8 @@ function renderStatus(s) {
   hostEnabled = !!s.host_enabled;
   hostSignedIn = !!s.host_signed_in;
   hostView = s.host_view || null;
+  message = s.message || null;
+  renderMessage();
   if (firstVisit) {          // no settings of its own yet: start on the host's
     firstVisit = false;
     if (hostView) { takeHostView(); sendNow(); }
@@ -1073,6 +1102,33 @@ function foldSession() {
 }
 phone.addEventListener("change", foldSession);
 foldSession();
+
+/* ---- the host's message -------------------------------------------------- */
+// It stays up while disconnected: "back in 5 minutes" is for exactly then
+let message = null, dismissed = 0;
+function renderMessage() {
+  const show = !!message && message.id !== dismissed;
+  const text = show ? message.text : "";
+  // only when it changes, so a screen reader isn't told again at every update
+  if ($("banner-text").textContent !== text) $("banner-text").textContent = text;
+  $("banner").hidden = !show;
+  $("say-clear").disabled = !message;
+}
+function sendMessage(text) {
+  if (!ws || ws.readyState !== 1) return false;
+  ws.send(JSON.stringify({ type: "message", text }));
+  return true;
+}
+$("banner-close").addEventListener("click", () => {
+  if (message) dismissed = message.id;
+  renderMessage();
+});
+$("say-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("say-text").value.trim();
+  if (text && sendMessage(text)) $("say-text").value = "";
+});
+$("say-clear").addEventListener("click", () => sendMessage(""));
 
 /* ---- is anyone watching? ------------------------------------------------ */
 // The page says when it goes off screen. After a while hidden the server asks,

@@ -45,6 +45,7 @@ DEFAULTS = {
 VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
 LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
 IDLE_MARKER = "@@away "           # ... and __main__.IDLE_MARKER
+MESSAGE_MARKER = "@@message "     # ... and __main__.MESSAGE_MARKER
 ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
 
 

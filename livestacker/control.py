@@ -39,7 +39,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .server import (ICONS, SESSION_HOURS, WEB_ROOT, _cookie_value, _Gates,
                      _WebServer)
-from .session import (AWAY_LIMITS, IDLE_MARKER, LIMIT_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
+from .session import (AWAY_LIMITS, IDLE_MARKER, LIMIT_MARKER, MESSAGE_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
                       load_settings, parse_activity, parse_viewers, parse_watching, save_settings,
                       split_existing, target_names)
 
@@ -106,6 +106,7 @@ class Controller:
         # passwords for the stacker itself: held in memory, never saved
         self.viewer_password = ""
         self.host_password = ""
+        self.message = ""          # the host's banner (JSON), kept across restarts
         self.proc: subprocess.Popen | None = None
         self.running: dict | None = None               # {"cmd", "share", "port"}
         self.exit_code: int | None = None       # set only if it stopped by itself
@@ -364,15 +365,16 @@ class Controller:
             self.lines.clear()
             self._log("$ " + " ".join(cmd) + "\n")
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            env = child_environment(os.environ, self.viewer_password, self.host_password)
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["LIVESTACK_MESSAGE"] = self.message
             try:
                 proc = subprocess.Popen(
                     cmd, stdin=subprocess.PIPE,    # closing it stops the stacker
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
                     creationflags=flags,
-                    env={**child_environment(os.environ, self.viewer_password,
-                                             self.host_password),
-                         "PYTHONIOENCODING": "utf-8"},
+                    env=env,
                     cwd=str(Path(__file__).resolve().parent.parent))
             except OSError as exc:
                 raise Refused(f"Could not start: {exc}") from exc
@@ -392,7 +394,9 @@ class Controller:
     def _read(self, proc: subprocess.Popen) -> None:
         for line in proc.stdout:
             activity, viewers = parse_activity(line), parse_viewers(line)
-            if activity is not None:
+            if line.startswith(MESSAGE_MARKER):
+                self.message = line[len(MESSAGE_MARKER):].strip()
+            elif activity is not None:
                 self.activity = activity
             elif viewers is not None:
                 self.viewers = viewers

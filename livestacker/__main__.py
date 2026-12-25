@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -115,6 +116,7 @@ ACTIVITY_MARKER = "@@activity "        # ... and this: what is being built ("" =
 
 LIMIT_MARKER = "@@max_viewers "         # launcher -> server: change the viewer limit
 IDLE_MARKER = "@@away "                 # ... and the two "watching?" times (minutes)
+MESSAGE_MARKER = "@@message "           # server -> launcher: the host's banner (JSON)
 
 
 def apply_launcher_command(stacker: LiveStacker, line: str) -> None:
@@ -245,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
                           host_password=host_password,
                           setup=load_calibration if needs_loading else None)
     stacker.set_idle(args.away_minutes * 60, args.away_answer_minutes * 60)
+    # the host's message from before a restart, handed back by the control service
+    stacker.restore_message(os.environ.get("LIVESTACK_MESSAGE", ""))
     if password:
         logging.getLogger("livestacker").info("password protection is ON")
     if host_password:
@@ -272,6 +276,9 @@ def main(argv: list[str] | None = None) -> int:
         # does not show in its log)
         stacker.on_viewers = lambda n: print(
             f"{VIEWERS_MARKER}{n} {stacker.watching()}", flush=True)
+        # ... the host's message, so it can be handed back after a restart
+        stacker.on_message = lambda m: print(
+            f"{MESSAGE_MARKER}{json.dumps(m)}", flush=True)
         # ... and what it is busy building
         stacker.on_activity = lambda t: print(f"{ACTIVITY_MARKER}{t}", flush=True)
 

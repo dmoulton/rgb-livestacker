@@ -103,6 +103,13 @@ viewer password; on the login page it lets you in and makes you host in one go.
 Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
 a while, for whoever made them; viewers aren't affected.
 
+**Message to viewers.** While signed in as host, type a line under *Message to
+viewers* and press **Send**: it appears across the top of everyone's picture,
+including people who join later. Each viewer can close it, and sending again
+brings it back. **Clear** takes it down for everyone. Pages keep showing it while
+the stacker is stopped, and the control service puts it back at the next Start
+(it is forgotten when the control service itself stops).
+
 **Password (optional).** Type a *Viewer password* on the control page (not saved;
 set it again after the control service restarts). With a password set, a browser sees a
 login page first (with a Show/Hide button for what it types), and the page, the
