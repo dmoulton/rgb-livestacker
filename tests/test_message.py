@@ -81,7 +81,7 @@ def test_the_message_is_still_there_after_a_restart(site):     # noqa: F811
         for _ in range(200):
             try:
                 return _Browser(web)
-            except OSError:
+            except Exception:           # the page is up before the live connection
                 time.sleep(0.05)
         raise AssertionError("\n".join(site.state()["log"]))
 

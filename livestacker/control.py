@@ -55,7 +55,7 @@ LIST_LIMIT = 500                                    # entries shown for one fold
 IMAGE_SUFFIXES = (".fits", ".fit", ".fts", ".cr2", ".cr3")
 
 # what the page may change (the ports are not)
-_BOOLS = ("catch_up", "hot_pixel", "sigma_clip", "background", "auto_wb",
+_BOOLS = ("catch_up", "hot_pixel", "sigma_clip", "skip_poor", "background", "auto_wb",
           "narrowband", "share_lan")
 _CHOICES = {"mode": ("watch", "replay"), "osc_debayer": ("auto", "full", "half")}
 _NUMBERS = {"interval": (float, 0.1, 30.0), "sigma_clip_kappa": (float, 1.0, 10.0),

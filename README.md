@@ -103,6 +103,18 @@ viewer password; on the login page it lets you in and makes you host in one go.
 Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
 a while, for whoever made them; viewers aren't affected.
 
+**Poor frames.** A sub is left out, and counted under *Rejected*, when compared
+with the recent ones of the same filter and exposure it has less than 40% of the
+stars (cloud), stars 1.5 times their size (blur), or clearly stretched stars
+(trailing). The log says which. A change that lasts becomes the new normal: after
+8 such blurred or trailed subs in a row, or 30 cloudy ones. Turn it off under
+*Processing* on the control page (`--keep-poor-frames`).
+
+**About this object.** When the object name is one the app knows (all of Messier,
+and popular NGC, IC and Sharpless targets), the viewing page shows its type,
+constellation and how long its light has been travelling. It works offline. The
+list is in `livestacker/catalog.py`; distances are approximate.
+
 **Message to viewers.** While signed in as host, type a line under *Message to
 viewers* and press **Send**: it appears across the top of everyone's picture,
 including people who join later. Each viewer can close it, and sending again

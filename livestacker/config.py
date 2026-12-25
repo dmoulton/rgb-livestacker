@@ -69,6 +69,7 @@ class StackConfig:
     sky_match_enabled: bool = True
     # Rolling per-pixel sigma-clip rejection in the running stack (rejects
     # satellite / aircraft trails and cosmics that land in one frame).
+    skip_poor: bool = True           # leave out cloudy, blurred or trailed subs
     sigma_clip_enabled: bool = True
     sigma_clip_kappa: float = 3.0
     # Samples a pixel needs before it is eligible for clipping.

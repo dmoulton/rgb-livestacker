@@ -87,6 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-narrowband", action="store_true",
                    help="ignore narrowband (H / O / S) subs: skip them on arrival "
                         "so the stack is RGB (+L) only")
+    p.add_argument("--keep-poor-frames", action="store_true",
+                   help="stack every sub that can be aligned, including cloudy, "
+                        "blurred or trailed ones")
     p.add_argument("--no-background", action="store_true",
                    help="disable background/gradient subtraction")
     p.add_argument("--no-auto-wb", action="store_true",
@@ -205,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         hot_pixel_sigma=args.hot_pixel_sigma,
         sigma_clip_enabled=not args.no_sigma_clip,
         sigma_clip_kappa=args.sigma_clip_kappa,
+        skip_poor=not args.keep_poor_frames,
         crop_top=args.crop_top, crop_bottom=args.crop_bottom,
         crop_left=args.crop_left, crop_right=args.crop_right,
     )

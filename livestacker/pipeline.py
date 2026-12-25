@@ -17,12 +17,14 @@ import astroalign as aa
 import sep
 from PIL import Image
 
+from . import catalog
 from .accumulator import ChannelStack
 from .calibration import Calibrator, _name as _public_name
 from .config import RGB_FILTERS, StackConfig, StretchParams
 from .debayer import choose_method, debayer
 from .fitsframe import NARROWBAND_FILTERS, Frame, is_light
 from .pngmeta import Sub, png_info
+from .quality import QualityGate, measure
 from .processing import (
     SceneModeler, add_ha, apply_luminance, apply_stretch, auto_stretch, combine,
     lrgb_chroma, midtones_for, stretch_stats,
@@ -79,6 +81,7 @@ class Pipeline:
         self._lock = threading.Lock()
         self.started_at = time.time()
         self.rejected = 0
+        self._gate = QualityGate()
         self._osc_logged = False
         self._osc = False               # a colour-camera session (Bayer frames)
         self.accepted = 0              # subs stacked (an OSC sub feeds three channels)
@@ -153,6 +156,14 @@ class Pipeline:
             planes = {frame.filter: data}
             label = frame.filter
 
+        # cloud, blur or trailing: judged against recent subs like this one
+        key = (label, frame.exptime)
+        quality = measure(data) if self.cfg.skip_poor else None
+        why = self._gate.check(key, quality)
+        if why:
+            self.rejected += 1
+            return IngestResult(False, label, frame.path.name, f"poor frame: {why}")
+
         if self.reference is None:
             # Every later frame is aligned to this one, so don't adopt a frame
             # that has no stars to match against; wait for a better one.
@@ -186,6 +197,7 @@ class Pipeline:
             ch = self.channels.setdefault(name, ChannelStack(name, self.cfg))
             ch.add(img, valid)
             ch.last_path = frame.path.name
+        self._gate.accept(key, quality)
         self.accepted += 1
         self._subs.append(Sub(
             label, frame.exptime, frame.date_obs, frame.date_local, frame.make,
@@ -317,6 +329,7 @@ class Pipeline:
             "type": "status",
             "osc": self._osc,
             "object": self.cfg.object_name or self._detected_object,
+            "about": catalog.about(self.cfg.object_name or self._detected_object),
             "reference": self.reference_path,
             "reference_filter": self.reference_filter,
             "calibration": {

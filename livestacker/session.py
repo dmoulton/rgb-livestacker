@@ -27,6 +27,7 @@ DEFAULTS = {
     "crop_right": 0,
     "hot_pixel": True,
     "sigma_clip": True,
+    "skip_poor": True,         # leave out cloudy, blurred or trailed subs
     "sigma_clip_kappa": 3.0,
     "background": True,
     "auto_wb": True,
@@ -206,6 +207,8 @@ def build_command(v: dict, folders: list[str]) -> list[str]:
         cmd.append("--no-background")
     if not v["auto_wb"]:
         cmd.append("--no-auto-wb")
+    if not v["skip_poor"]:
+        cmd.append("--keep-poor-frames")
     if not v["narrowband"]:
         cmd.append("--no-narrowband")
     cmd += ["--preview-px", str(v["preview_px"])]

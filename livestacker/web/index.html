@@ -77,6 +77,12 @@
   #host-get { width: 100%; }
   #host-get:disabled { opacity: .6; cursor: default; border-color: var(--line); }
   #host-note { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+  /* what is being looked at */
+  #about { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line);
+           border-radius: 8px; }
+  #about strong { display: block; font-size: 15px; }
+  #about div { margin-top: 2px; font-size: 12px; color: var(--dim); }
+  #about p { margin: 8px 0 0; font-size: 13px; line-height: 1.4; }
   /* the host's message: typed here, shown across the top of everyone's picture */
   #say-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   #say-text { flex-basis: 100%; min-width: 0; padding: 8px 10px; font: inherit;
@@ -295,6 +301,11 @@
           </svg></button>
       </div>
     </header>
+    <div id="about" hidden>
+      <strong id="about-title"></strong>
+      <div id="about-detail"></div>
+      <p id="about-light"></p>
+    </div>
     <div id="activity" hidden></div>
     <div id="elsewhere" hidden>This view was opened somewhere else.
       <button type="button" id="use-here">Use it here</button></div>
@@ -804,6 +815,7 @@ function renderStatus(s) {
   hostView = s.host_view || null;
   message = s.message || null;
   renderMessage();
+  renderAbout(s.about);
   if (firstVisit) {          // no settings of its own yet: start on the host's
     firstVisit = false;
     if (hostView) { takeHostView(); sendNow(); }
@@ -1102,6 +1114,16 @@ function foldSession() {
 }
 phone.addEventListener("change", foldSession);
 foldSession();
+
+/* ---- about this object --------------------------------------------------- */
+function renderAbout(about) {
+  $("about").hidden = !about;
+  if (!about) return;
+  $("about-title").textContent = about.title;
+  $("about-detail").textContent = about.detail;
+  $("about-light").textContent = `About ${about.years} light-years away: the light `
+    + `you are seeing left it about ${about.years} years ago.`;
+}
 
 /* ---- the host's message -------------------------------------------------- */
 // It stays up while disconnected: "back in 5 minutes" is for exactly then
