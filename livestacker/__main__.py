@@ -1,7 +1,6 @@
 """Command-line entry point.
 
-    python -m livestacker                      (the launcher window)
-    python -m livestacker --control            (the web control page)
+    python -m livestacker                      (the web control page)
     python -m livestacker --watch  "/path/to/capture/folder"
     python -m livestacker --watch  "/drive1/night1" --watch "/drive2/night2"
     python -m livestacker --replay "/path/to/old/session" --interval 1.5
@@ -102,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f"trim N rows/columns off the {edge} of every raw "
                             "frame (a permanently bad sensor edge)")
 
-    # set by the launcher: exit when the launcher's pipe to us closes (it quit,
+    # set by the control service: exit when its pipe to us closes (it quit,
     # crashed or was killed), so a stacker is never left running unattended
     p.add_argument("--exit-with-launcher", action="store_true",
                    help=argparse.SUPPRESS)
@@ -162,13 +161,13 @@ class _CalibrationFailed(Exception):
 
 def _calibration_error(kind: str, exc: Exception) -> None:
     """Say why a --bias / --dark / --flat couldn't be loaded. Short lines, each
-    marked "error:", because the launcher's log doesn't wrap and highlights them."""
+    marked "error:", because the control page's log picks those out."""
     lines = [f"--{kind} {exc}"]
     if isinstance(exc, DebayeredError):
         lines += [
             f"A {kind} has to be applied to the raw data, before it becomes colour.",
             f"Choose the folder of raw {kind} frames (.cr2 / .cr3, or Bayer FITS) instead:",
-            f"launcher: Master {kind} -> Folder...   The stacker combines them itself.",
+            f"control page: Master {kind} -> Choose...   The stacker combines them itself.",
         ]
     for line in lines:
         for part in textwrap.wrap(line, 90, break_long_words=False, break_on_hyphens=False):
@@ -177,12 +176,8 @@ def _calibration_error(kind: str, exc: Exception) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv:
-        # no arguments -> open the launcher window
-        from .launcher import run as run_launcher
-        return run_launcher()
-    if "--control" in argv:
-        # the web control page instead: it takes its own few options
+    if not argv or "--control" in argv:
+        # the web control page (also what no arguments means): its own few options
         from .control import main as run_control
         return run_control([a for a in argv if a != "--control"])
 
@@ -236,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         return Calibrator(cfg, master_dark, flats, master_bias)
 
     # The password comes from the environment, not a flag, so it never shows up
-    # in a process listing or the launcher's command echo.
+    # in a process listing or the logged command line.
     password = os.environ.get("LIVESTACK_PASSWORD", "")
     host_password = os.environ.get("LIVESTACK_HOST_PASSWORD", "")
     if host_password and host_password == password:

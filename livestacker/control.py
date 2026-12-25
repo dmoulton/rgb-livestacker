@@ -1,5 +1,5 @@
-"""The control service: a web page that does what the launcher window does, so a
-phone, tablet or another computer can set up, start and stop the stacker.
+"""The control service: the web page where the stacker is set up, started and
+stopped, from this computer, a phone or a tablet.
 
     python -m livestacker --control
 
@@ -54,7 +54,7 @@ PBKDF2_ROUNDS = 200_000
 LIST_LIMIT = 500                                    # entries shown for one folder
 IMAGE_SUFFIXES = (".fits", ".fit", ".fts", ".cr2", ".cr3")
 
-# what the page may change; the ports and the launcher window's own bits are not
+# what the page may change (the ports are not)
 _BOOLS = ("catch_up", "hot_pixel", "sigma_clip", "background", "auto_wb",
           "narrowband", "share_lan")
 _CHOICES = {"mode": ("watch", "replay"), "osc_debayer": ("auto", "full", "half")}
@@ -103,7 +103,7 @@ class Controller:
             self._write_control()
         self._gate = _Gates()
         self._sessions: dict[str, float] = {}
-        # passwords for the stacker itself: held in memory, like the window's
+        # passwords for the stacker itself: held in memory, never saved
         self.viewer_password = ""
         self.host_password = ""
         self.proc: subprocess.Popen | None = None
@@ -179,7 +179,7 @@ class Controller:
             return 0.0
 
     def _reload(self) -> None:
-        """Pick up changes made by the launcher window."""
+        """Pick up changes made to the settings file by hand."""
         if self._mtime() != self._settings_seen:
             self.values, self.folders = load_settings(self.settings_path)
             self._settings_seen = self._mtime()

@@ -37,7 +37,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done. Double-click livestack.bat to open the launcher window,
+echo Done. Double-click control.bat to start the control page,
 echo or run it with options:
 echo   livestack.bat --watch  "C:\path\to\NINA\Images"      ^(headless, live^)
 echo   livestack.bat --replay "C:\path\to\old\session"      ^(headless, test^)

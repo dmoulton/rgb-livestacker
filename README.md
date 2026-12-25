@@ -1,4 +1,4 @@
-# RGB Livestacker
+# WebStacker
 
 A standalone, cross-platform live-stacking tool for a **mono camera cycling
 through RGB filters**. It watches a capture folder, routes each sub to a
@@ -28,15 +28,10 @@ after pulling new code.
 
 ## Usage
 
-### Launcher window
+### Web control page
 
-Double-click **`Livestacker.command`** (macOS) or **`livestack.bat`** (Windows)
-— pick the folder and options, press Start. Choices are remembered.
-
-### Web control page (phones, tablets, headless computers)
-
-The same options and *Start* / *Stop*, in a browser. On the computer that does
-the stacking, double-click **`Control.command`** (macOS) or **`control.bat`**
+Everything is set up, started and stopped in a browser, on the computer that
+does the stacking or from a phone or tablet. On that computer, double-click **`Control.command`** (macOS) or **`control.bat`**
 (Windows), or run `python -m livestacker --control`, and leave it running.
 
 1. The page opens on that computer. Set a **control password** there.
@@ -56,7 +51,6 @@ On Windows, allow Python through the firewall on **private** networks when asked
 - **Forgot the password?** Delete `control.json` and set it again at the computer.
 - The viewing page's viewer and host passwords are held in memory, so set them
   again after the control service restarts.
-- It shares its settings with the launcher window: use one or the other at a time.
 - Stopping the control service stops the stacker with it. It does not yet start
   by itself at sign-in.
 
@@ -71,16 +65,11 @@ livestack.bat --replay "C:\path\to\old\session"
 livestack.bat --watch  "C:\path\to\NINA\Images"
 ```
 
-The launcher has a **Folders** list with *Add…* and *Remove* buttons for the same
-thing: add as many capture folders as you like (say one per night, or one per drive).
+The control page has a list of folders, with *Add a folder…* and *Remove*, for the
+same thing: add as many capture folders as you like (say one per night, or one per drive).
 Before starting it warns if a folder is missing, or if the folders look like different
 targets (everything is aligned to the very first frame, so another target's subs
 would be rejected). The list is chosen at start; changing it means restarting.
-
-The **Source** and **Calibration** sections fold away when you click their heading
-(▾ / ▸), which gives the log area their space; a folded section shows a one-line
-summary ("watching 2 folders · M27", "dark · flat"). Which sections are folded is
-remembered.
 
 Then open <http://localhost:8080/>. The page's live connection runs over that same
 port (`/ws`), so it also works through a tunnel or reverse proxy that forwards only
@@ -96,14 +85,11 @@ cursor, `+` / `-` zoom, `1` is 100%, `0` is Fit, and double-click toggles
 between them. The browser is sent the full-resolution image automatically once
 you zoom past what the downscaled preview can show.
 
-**Short screens.** The launcher's *Source* and *Calibration* sections fold away.
-Where both don't fit, opening one folds the other, so *Start* stays in view.
-
-**Phones and other computers.** Tick *Share on local network* and the launcher
-shows the address to type, beside Start and Stop. Use that number rather than a
+**Phones and other computers.** Tick *Share on local network* and the control
+page shows the address to type, under Start and Stop. Use that number rather than a
 `.local` name, which many Android phones can't look up.
 
-**Host view (optional).** Type a *Host password* into the launcher (or set
+**Host view (optional).** Type a *Host password* on the control page (or set
 `LIVESTACK_HOST_PASSWORD`). Use **Host sign in** at the bottom of the web page,
 from any device, and you are the host. The button is hidden from everyone else
 until you sign out (or 24 hours pass, or the stacker restarts), so sign out
@@ -117,8 +103,8 @@ viewer password; on the login page it lets you in and makes you host in one go.
 Restarting the stacker signs you out. Wrong guesses at *Host sign in* lock it for
 a while, for whoever made them; viewers aren't affected.
 
-**Password (optional).** Type one into the launcher's *Password* box (not saved;
-it is asked for again at each launch). With a password set, a browser sees a
+**Password (optional).** Type a *Viewer password* on the control page (not saved;
+set it again after the control service restarts). With a password set, a browser sees a
 login page first (with a Show/Hide button for what it types), and the page, the
 PNG download and the live connection all need it. A login lasts 24 hours in that
 browser, or until you press **Sign out** (which also cuts that login's live
@@ -151,12 +137,12 @@ like that it asks *Are you watching?*, and disconnects 5 minutes later unless
 **Yes** is pressed (both times are set under *Sharing and passwords* on the
 control page, and apply at once). A hidden page can't alert anyone, so most people who are away
 that long will just find it disconnected, with a **Reconnect** button. This
-applies to the host too. The server window and control page show how many of the
+applies to the host too. The control page shows how many of the
 connected browsers are watching; a page counts while it is on screen, whether or
 not someone is looking at it.
 
 **Public star party.** No viewer password, a host password, *Share on local
-network* ticked, and *Max browsers* raised to the crowd you expect. Give the
+network* ticked, and *Most browsers at once* raised to the crowd you expect. Give the
 Wi-Fi a password of its own: the pages are plain http, so on an open network
 others can read the host and control passwords as you type them.
 
@@ -166,9 +152,9 @@ the control page's. Per-visitor lockouts and limits use the address Cloudflare
 reports; other tunnels don't say who is who, so their visitors share one lockout.
 
 Other protections, on whether or not a password is set: connections that go quiet
-for 10 seconds are dropped; at most 16 live browsers (the launcher's *Max browsers* box, 1 to 500; it can
+for 10 seconds are dropped; at most 16 live browsers (*Most browsers at once*, 1 to 500; it can
 be changed while the stacker is running and takes effect for the next browser,
-and the launcher shows "3 of 16 browsers connected"), and a matching number of web
+and the control page shows "3 of 16 browsers connected"), and a matching number of web
 connections; one viewer's slider moves are redrawn a few times a second at most,
 less for full-size pictures; each visitor can fetch one full-size PNG at a time,
 2 are rendered and 8 sent at once (extra ones are turned away and can retry);
@@ -195,8 +181,7 @@ drag with one finger to move around it. Phones also get bigger tap
 targets, a folded **Session** table, and only the stretch sliders that are
 currently in use.
 
-The launcher shows, beside Start / Stop, how many browsers are connected right now
-("● 2 browsers connected").
+The control page shows how many browsers are connected right now.
 
 ### Options
 
@@ -215,9 +200,9 @@ The launcher shows, beside Start / Stop, how many browsers are connected right n
 | `--hot-pixel-sigma N` | hot-pixel detection threshold, robust sigma (default 8) |
 | `--no-sigma-clip` | disable rolling per-pixel trail/cosmic rejection (on by default) |
 | `--sigma-clip-kappa N` | sigma-clip rejection threshold (default 3.0) |
-| `--max-viewers N` | most browsers connected at once (default 16, 1-500). The launcher's *Max browsers* box can change it live; more viewers means more upload bandwidth and a bigger share of the CPU |
+| `--max-viewers N` | most browsers connected at once (default 16, 1-500). *Most browsers at once* on the control page changes it live; more viewers means more upload bandwidth and a bigger share of the CPU |
 | `--away-minutes N` / `--away-answer-minutes N` | "Are you watching?": how long a page is hidden before it is asked, and how long it has to answer (default 5 and 5) |
-| `--object-name NAME` | the target's name, shown at the top of the web page and in the tab title (default: the `OBJECT` header of the first light frame; the launcher fills its box from the folder, and anything you type there wins) |
+| `--object-name NAME` | the target's name, shown at the top of the web page and in the tab title (default: the `OBJECT` header of the first light frame; the control page fills its box from the folder, and anything you type there wins) |
 | `--osc-debayer auto\|bilinear\|superpixel` | colour cameras: full resolution, half resolution (faster, ~1/4 the memory), or auto (full up to 12 MP) |
 | `--no-narrowband` | ignore narrowband (H / O / S) subs — skipped on arrival, so the stack is RGB (+L) only |
 | `--no-background` | disable gradient/background subtraction |
@@ -247,7 +232,7 @@ balance, gamma or brightness applied; exposure, ISO and time come from the EXIF.
   interpolation, about a quarter of the memory and much faster); the default
   `auto` is full up to 12 MP and half above that. Measured on 24 MP Canon frames
   (6024 x 4022): half resolution takes ~3 s a sub and ~1.6 GB; full resolution
-  ~5 s and ~5.6 GB. The launcher's *Colour camera (OSC) resolution* box sets it.
+  ~5 s and ~5.6 GB. *Colour camera resolution* on the control page sets it.
   The crop-edge options count pixels *after* this step.
 - Raw files carry no `IMAGETYP`, so calibration frames are recognised by name: a
   file in a folder named `DARK` / `FLAT` / `BIAS` / `OFFSET` / `SNAPSHOT`, or a file
@@ -275,10 +260,10 @@ balance, gamma or brightness applied; exposure, ISO and time come from the EXIF.
    - **saved masters:** a flat, dark or bias combined from several frames is saved
      in a `webstacker-master` folder beside them and reused at the next start. It
      is rebuilt if a frame is added, removed or changed; deleting the folder is
-     always safe. While one is being built the launcher and the web page say so
+     always safe. While one is being built the control page and the viewing page say so
      (the server is already up, and subs wait in line);
    - anything wrong with calibration (skipped, mismatched) is shown in an amber
-     box at the top of the web page and highlighted in the launcher's log;
+     box at the top of the web page and highlighted in the control page's log;
    - flat-field division (`--flat`), one master flat per `FILTER`, applied to
      the matching channel (warns + skips on a shape mismatch);
    - a per-frame hot/cold pixel cosmetic correction — needs no calibration

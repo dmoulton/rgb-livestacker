@@ -70,9 +70,7 @@ def test_launcher_gets_the_live_browser_count(tmp_path):
     import threading
     import time
 
-    import pytest
-    pytest.importorskip("tkinter")
-    from livestacker.launcher import parse_viewers
+    from livestacker.session import parse_viewers
     from websockets.sync.client import connect
 
     assert parse_viewers("@@viewers 3\n") == 3

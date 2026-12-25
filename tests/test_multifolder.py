@@ -121,12 +121,10 @@ def test_command_line_takes_repeated_folders():
     assert b.replay == ["/x"]
 
 
-# -- the launcher's folder list (logic only: no window needed) ----------------------
+# -- the folder list and its settings --------------------------------------------
 
-def test_launcher_folder_list_rules(tmp_path):
-    import pytest
-    pytest.importorskip("tkinter")
-    from livestacker.launcher import add_folder, split_existing
+def test_folder_list_rules(tmp_path):
+    from livestacker.session import add_folder, split_existing
     a, b = tmp_path / "a", tmp_path / "b"
     (a / "night").mkdir(parents=True)
     b.mkdir()
@@ -146,23 +144,13 @@ def test_launcher_folder_list_rules(tmp_path):
     assert ok == [str(a), str(b)] and missing == [str(tmp_path / "gone")]
 
 
-def test_launcher_migrates_the_old_single_folder_setting(tmp_path, monkeypatch):
+def test_the_old_single_folder_setting_is_migrated(tmp_path):
     import json
-    import pytest
-    tk = pytest.importorskip("tkinter")
-    import livestacker.launcher as launcher
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display for a Tk window")
-    try:
-        settings = tmp_path / "settings.json"
-        monkeypatch.setattr(launcher, "SETTINGS", settings)
-        settings.write_text(json.dumps({"folder": "/old/single", "mode": "watch"}))
-        assert launcher.Launcher(root).folders == ["/old/single"]
-        settings.write_text(json.dumps({"folders": ["/a", "/b"], "folder": "/a"}))
-        assert launcher.Launcher(root).folders == ["/a", "/b"]
-        settings.write_text(json.dumps({"mode": "watch"}))
-        assert launcher.Launcher(root).folders == []
-    finally:
-        root.destroy()
+    from livestacker.session import load_settings
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"folder": "/old/single", "mode": "watch"}))
+    assert load_settings(settings)[1] == ["/old/single"]
+    settings.write_text(json.dumps({"folders": ["/a", "/b"], "folder": "/a"}))
+    assert load_settings(settings)[1] == ["/a", "/b"]
+    settings.write_text(json.dumps({"mode": "watch"}))
+    assert load_settings(settings)[1] == []

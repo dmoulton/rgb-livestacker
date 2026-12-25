@@ -1,8 +1,7 @@
 """Running a stacking session: the options, the command line they become and
 what the running stacker reports back.
 
-Shared by the launcher window (launcher.py) and the web control page
-(control.py), so an option added here reaches both. No Tk in here."""
+Used by the web control page (control.py)."""
 
 from __future__ import annotations
 
@@ -36,13 +35,10 @@ DEFAULTS = {
     "share_lan": False,
     "web_port": 8080,
     "ws_port": 8081,
-    "open_browser": True,
     "max_viewers": 16,
     "away_minutes": 5,         # page hidden this long: ask "Are you watching?"
     "away_answer_minutes": 5,  # ... and disconnect if not answered in this
     "osc_debayer": "auto",
-    "source_open": True,       # whether the Source section is expanded
-    "calibration_open": True,  # ... and the Calibration section
 }
 
 
@@ -145,8 +141,7 @@ def load_settings(path: Path) -> tuple[dict, list[str]]:
 
 
 def save_settings(path: Path, values: dict, folders: list[str]) -> None:
-    data = dict(values, folders=list(folders),
-                folder=folders[0] if folders else "")     # (for an older launcher)
+    data = dict(values, folders=list(folders))
     try:
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError:

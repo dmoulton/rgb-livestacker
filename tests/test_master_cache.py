@@ -196,9 +196,8 @@ def test_a_failed_build_stops_with_the_usual_error(tmp_path, capsys):
     assert "error: --flat" in err and "differ in size" in err
 
 
-def test_launcher_reads_the_activity_lines():
-    pytest.importorskip("tkinter")
-    from livestacker.launcher import parse_activity
+def test_the_activity_lines_are_read():
+    from livestacker.session import parse_activity
     assert parse_activity("@@activity Building master flat from 20 frames\n") == \
         "Building master flat from 20 frames"
     assert parse_activity("@@activity \n") == "" and parse_activity("@@activity\n") == ""

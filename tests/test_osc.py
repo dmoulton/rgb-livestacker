@@ -273,7 +273,7 @@ def test_a_debayered_calibration_file_says_what_to_do_instead(tmp_path, capsys, 
         err = capsys.readouterr().err
         assert f"--{kind} flats_00001.fit (in tmp) has already been debayered" in err
         assert f"raw {kind} frames (.cr2 / .cr3, or Bayer FITS)" in err
-        assert f"Master {kind} -> Folder" in err
+        assert f"Master {kind} -> Choose" in err
         assert all(line.startswith("error:") and len(line) < 130
                    for line in err.strip().splitlines())
 
