@@ -112,7 +112,7 @@ stars (cloud), stars 1.5 times their size (blur), or clearly stretched stars
 
 **About this object.** When the object name is one the app knows (all of Messier,
 and popular NGC, IC and Sharpless targets), the viewing page shows its type,
-constellation and how long its light has been travelling. It works offline. The
+constellation and how many light-years away it is. It works offline. The
 list is in `livestacker/catalog.py`; distances are approximate.
 
 **Message to viewers.** While signed in as host, type a line under *Message to
