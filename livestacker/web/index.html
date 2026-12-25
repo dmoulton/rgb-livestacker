@@ -1121,8 +1121,7 @@ function renderAbout(about) {
   if (!about) return;
   $("about-title").textContent = about.title;
   $("about-detail").textContent = about.detail;
-  $("about-light").textContent =
-    `The light you are seeing left it about ${about.years} years ago.`;
+  $("about-light").textContent = `About ${about.years} light-years away.`;
 }
 
 /* ---- the host's message -------------------------------------------------- */
