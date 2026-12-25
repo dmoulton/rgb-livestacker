@@ -78,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "auto = full up to 12 MP, half above (default)")
     p.add_argument("--max-viewers", type=int, default=16, metavar="N",
                    help="most browsers connected at once (default 16, 1-500)")
+    p.add_argument("--away-minutes", type=float, default=5, metavar="N",
+                   help="ask \"Are you watching?\" after a page has been hidden "
+                        "this long (default 5)")
+    p.add_argument("--away-answer-minutes", type=float, default=5, metavar="N",
+                   help="... and disconnect it if not answered within this "
+                        "(default 5)")
     p.add_argument("--no-narrowband", action="store_true",
                    help="ignore narrowband (H / O / S) subs: skip them on arrival "
                         "so the stack is RGB (+L) only")
@@ -109,11 +115,22 @@ ACTIVITY_MARKER = "@@activity "        # ... and this: what is being built ("" =
 
 
 LIMIT_MARKER = "@@max_viewers "         # launcher -> server: change the viewer limit
+IDLE_MARKER = "@@away "                 # ... and the two "watching?" times (minutes)
 
 
 def apply_launcher_command(stacker: LiveStacker, line: str) -> None:
-    """One line from the launcher: '@@max_viewers N' changes the viewer limit live.
-    Anything else (or a bad number) is ignored."""
+    """One line from the launcher: '@@max_viewers N' changes the viewer limit live,
+    '@@away ASK ANSWER' the "Are you watching?" times. Anything else (or a bad
+    number) is ignored."""
+    if line.startswith(IDLE_MARKER):
+        try:
+            ask, answer = (float(x) for x in line[len(IDLE_MARKER):].split())
+        except ValueError:
+            return
+        stacker.set_idle(ask * 60, answer * 60)
+        logging.getLogger("livestacker").info(
+            "away times are now %g and %g minutes", ask, answer)
+        return
     if line.startswith(LIMIT_MARKER):
         try:
             stacker.set_max_viewers(int(line[len(LIMIT_MARKER):].strip()))
@@ -232,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                           password=password, max_viewers=args.max_viewers,
                           host_password=host_password,
                           setup=load_calibration if needs_loading else None)
+    stacker.set_idle(args.away_minutes * 60, args.away_answer_minutes * 60)
     if password:
         logging.getLogger("livestacker").info("password protection is ON")
     if host_password:

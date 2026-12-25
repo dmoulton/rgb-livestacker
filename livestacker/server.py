@@ -85,8 +85,8 @@ VIEWS_PER_TUNNEL_ADDRESS = 4
 REPLACED = 4001                       # websocket close: opened again elsewhere
 CROWDED = 4002                        # websocket close: too many from one address
 AWAY = 4003                           # websocket close: hidden, and didn't answer
-IDLE_ASK_S = 600                      # hidden this long: ask if they are watching
-IDLE_ANSWER_S = 120                   # ... and disconnect after this long without a yes
+IDLE_ASK_S = 300                      # hidden this long: ask if they are watching
+IDLE_ANSWER_S = 300                   # ... and disconnect after this long without a yes
 # a browser's own changes are rendered at most this often, and less often the
 # longer its pictures take, so that one viewer cannot keep the computer busy
 RENDER_GAP_S = 0.15
@@ -371,6 +371,7 @@ class LiveStacker:
         self._clients: dict = {}
         self._dirty: set = set()           # clients owed a fresh render
         self._who: dict = {}               # client -> (key, via, address)
+        self.idle_ask_s, self.idle_answer_s = IDLE_ASK_S, IDLE_ANSWER_S
         self._hidden_since: dict = {}      # client -> when its page went off screen
         self._answer_by: dict = {}         # client asked "watching?" -> deadline
         self._not_before: dict = {}        # client -> earliest next render for it
@@ -707,6 +708,13 @@ class LiveStacker:
         self._hidden_since.pop(ws, None)
         self._answer_by.pop(ws, None)
 
+    def set_idle(self, ask_s: float, answer_s: float) -> None:
+        """How long a page may be hidden before it is asked, and how long it
+        then has to answer. Safe to change while running; a question already
+        asked keeps the time it was given."""
+        self.idle_ask_s = max(1.0, float(ask_s))
+        self.idle_answer_s = max(1.0, float(answer_s))
+
     def watching(self) -> int:
         """How many connected pages are on screen."""
         with self._clients_lock:
@@ -749,13 +757,13 @@ class LiveStacker:
             for ws, _ in gone:                # its place is free at once
                 self._drop(ws)
             ask = [ws for ws, since in self._hidden_since.items()
-                   if ws not in self._answer_by and now - since >= IDLE_ASK_S]
+                   if ws not in self._answer_by and now - since >= self.idle_ask_s]
             for ws in ask:
-                self._answer_by[ws] = now + IDLE_ANSWER_S
+                self._answer_by[ws] = now + self.idle_answer_s
             total = len(self._clients)
         if ask:
             websockets.broadcast(ask, json.dumps(
-                {"type": "are_you_watching", "seconds": IDLE_ANSWER_S}))
+                {"type": "are_you_watching", "seconds": self.idle_answer_s}))
         for ws, address in gone:
             log.info("client away, disconnecting (%s)", address)
             self._close_later(ws, AWAY, "away")
@@ -764,7 +772,7 @@ class LiveStacker:
 
     async def _check_idle(self) -> None:
         while True:
-            await asyncio.sleep(min(1.0, IDLE_ANSWER_S / 4))
+            await asyncio.sleep(min(1.0, self.idle_answer_s / 4))
             try:
                 self._ask_or_drop_idle()
             except Exception:

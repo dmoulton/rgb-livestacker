@@ -210,7 +210,15 @@ def test_start_stop_and_what_the_stacker_reports(site):
     assert not any(line.startswith("@@") for line in state["log"])
 
     site.post("/api/settings", {"max_viewers": 3})                  # applies live
+    site.post("/api/settings", {"away_minutes": 12})                # so does this
     assert not site.state()["restart_needed"]
+    for _ in range(100):
+        if any("away times are now 12 and 5" in line for line in site.state()["log"]):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the running stacker was not told")
+    assert site.post("/api/settings", {"away_answer_minutes": 0})[0] == 400
     site.post("/api/settings", {"crop_top": 4})
     assert site.state()["restart_needed"]
 

@@ -39,7 +39,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .server import (ICONS, SESSION_HOURS, WEB_ROOT, _cookie_value, _Gates,
                      _WebServer)
-from .session import (LIMIT_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
+from .session import (AWAY_LIMITS, IDLE_MARKER, LIMIT_MARKER, SETTINGS, add_folder, build_command, child_environment, lan_address, limit_of,
                       load_settings, parse_activity, parse_viewers, parse_watching, save_settings,
                       split_existing, target_names)
 
@@ -60,6 +60,7 @@ _BOOLS = ("catch_up", "hot_pixel", "sigma_clip", "background", "auto_wb",
 _CHOICES = {"mode": ("watch", "replay"), "osc_debayer": ("auto", "full", "half")}
 _NUMBERS = {"interval": (float, 0.1, 30.0), "sigma_clip_kappa": (float, 1.0, 10.0),
             "preview_px": (int, 400, 8000), "max_viewers": (int, 1, 500),
+            **{key: (int, *span) for key, span in AWAY_LIMITS.items()},
             **{f"crop_{edge}": (int, 0, 500)
                for edge in ("top", "bottom", "left", "right")}}
 _PATHS = ("bias", "dark", "flat")
@@ -254,6 +255,9 @@ class Controller:
             self._save()
             if "max_viewers" in new:
                 self._tell(f"{LIMIT_MARKER}{new['max_viewers']}\n")
+            if AWAY_LIMITS.keys() & new.keys():
+                self._tell(f"{IDLE_MARKER}{self.values['away_minutes']} "
+                           f"{self.values['away_answer_minutes']}\n")
 
     def _autofill_object(self) -> None:
         """Name the target from the frames, unless the user has typed a name."""
@@ -431,9 +435,11 @@ class Controller:
         except ValueError:
             return False
 
-        def fixed(cmd):                      # the viewer limit changes live
-            i = cmd.index("--max-viewers")
-            return cmd[:i] + cmd[i + 2:]
+        def fixed(cmd):                      # these change live
+            for flag in ("--max-viewers", "--away-minutes", "--away-answer-minutes"):
+                i = cmd.index(flag)
+                cmd = cmd[:i] + cmd[i + 2:]
+            return cmd
 
         return fixed(now) != fixed(self.running["cmd"])
 

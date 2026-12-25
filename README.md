@@ -146,9 +146,10 @@ This relies on phones reaching the computer directly; behind a second router tha
 hides their addresses, they would all count as one device.
 
 **Are you watching?** A page that is off screen (another tab, a locked phone) is
-sent no pictures, and gets the latest one as soon as it returns. After 10 minutes
-like that it asks *Are you watching?*, and disconnects 2 minutes later unless
-**Yes** is pressed. A hidden page can't alert anyone, so most people who are away
+sent no pictures, and gets the latest one as soon as it returns. After 5 minutes
+like that it asks *Are you watching?*, and disconnects 5 minutes later unless
+**Yes** is pressed (both times are set under *Sharing and passwords* on the
+control page, and apply at once). A hidden page can't alert anyone, so most people who are away
 that long will just find it disconnected, with a **Reconnect** button. This
 applies to the host too. The server window and control page show how many of the
 connected browsers are watching; a page counts while it is on screen, whether or
@@ -215,6 +216,7 @@ The launcher shows, beside Start / Stop, how many browsers are connected right n
 | `--no-sigma-clip` | disable rolling per-pixel trail/cosmic rejection (on by default) |
 | `--sigma-clip-kappa N` | sigma-clip rejection threshold (default 3.0) |
 | `--max-viewers N` | most browsers connected at once (default 16, 1-500). The launcher's *Max browsers* box can change it live; more viewers means more upload bandwidth and a bigger share of the CPU |
+| `--away-minutes N` / `--away-answer-minutes N` | "Are you watching?": how long a page is hidden before it is asked, and how long it has to answer (default 5 and 5) |
 | `--object-name NAME` | the target's name, shown at the top of the web page and in the tab title (default: the `OBJECT` header of the first light frame; the launcher fills its box from the folder, and anything you type there wins) |
 | `--osc-debayer auto\|bilinear\|superpixel` | colour cameras: full resolution, half resolution (faster, ~1/4 the memory), or auto (full up to 12 MP) |
 | `--no-narrowband` | ignore narrowband (H / O / S) subs — skipped on arrival, so the stack is RGB (+L) only |

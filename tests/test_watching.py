@@ -9,7 +9,9 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from livestacker import server
-from livestacker.session import parse_viewers, parse_watching
+from livestacker.__main__ import apply_launcher_command, build_parser
+from livestacker.session import (DEFAULTS, build_command, parse_viewers,
+                                 parse_watching)
 from tests.test_host_view import _server
 
 
@@ -105,6 +107,25 @@ def test_no_pictures_while_hidden_and_one_on_return():
         assert _listen(ws, 1)[1] == 0
         _say(ws, type="visibility", hidden=False)
         assert _listen(ws, 1)[1] == 1
+
+
+def test_the_times_default_to_five_minutes_and_reach_the_server():
+    stacker, _ = _server()
+    assert (stacker.idle_ask_s, stacker.idle_answer_s) == (300, 300)
+    cmd = build_command(dict(DEFAULTS, away_minutes=12, away_answer_minutes=3), ["/x"])
+    args = build_parser().parse_args(cmd[3:])          # (after python -m livestacker)
+    assert (args.away_minutes, args.away_answer_minutes) == (12, 3)
+    with pytest.raises(ValueError):
+        build_command(dict(DEFAULTS, away_minutes=0), ["/x"])
+
+
+def test_the_times_can_be_changed_while_running():
+    stacker, _ = _server()
+    apply_launcher_command(stacker, "@@away 2 3\n")
+    assert (stacker.idle_ask_s, stacker.idle_answer_s) == (120, 180)
+    for junk in ("@@away\n", "@@away 1\n", "@@away a b\n"):
+        apply_launcher_command(stacker, junk)
+    assert (stacker.idle_ask_s, stacker.idle_answer_s) == (120, 180)
 
 
 def test_who_is_watching_is_counted():

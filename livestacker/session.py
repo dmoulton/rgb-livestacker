@@ -38,6 +38,8 @@ DEFAULTS = {
     "ws_port": 8081,
     "open_browser": True,
     "max_viewers": 16,
+    "away_minutes": 5,         # page hidden this long: ask "Are you watching?"
+    "away_answer_minutes": 5,  # ... and disconnect if not answered in this
     "osc_debayer": "auto",
     "source_open": True,       # whether the Source section is expanded
     "calibration_open": True,  # ... and the Calibration section
@@ -46,6 +48,7 @@ DEFAULTS = {
 
 VIEWERS_MARKER = "@@viewers "     # keep in step with __main__.VIEWERS_MARKER
 LIMIT_MARKER = "@@max_viewers "   # ... and __main__.LIMIT_MARKER
+IDLE_MARKER = "@@away "           # ... and __main__.IDLE_MARKER
 ACTIVITY_MARKER = "@@activity "   # ... and __main__.ACTIVITY_MARKER
 
 
@@ -159,6 +162,20 @@ def limit_of(value) -> int | None:
     return n if 1 <= n <= 500 else None
 
 
+AWAY_LIMITS = {"away_minutes": (1, 240), "away_answer_minutes": (1, 60)}
+
+
+def _away(v: dict, key: str) -> int:
+    lo, hi = AWAY_LIMITS[key]
+    try:
+        n = int(float(v[key]))
+    except (ValueError, TypeError):
+        n = 0
+    if not lo <= n <= hi:
+        raise ValueError(f"{key.replace('_', ' ')} must be from {lo} to {hi}.")
+    return n
+
+
 def build_command(v: dict, folders: list[str]) -> list[str]:
     """The `python -m livestacker ...` command for these options. `folders` are
     the ones to use (already checked to exist). Raises ValueError."""
@@ -174,6 +191,8 @@ def build_command(v: dict, folders: list[str]) -> list[str]:
         cmd.append("--no-catch-up")
     osc = {"full": "bilinear", "half": "superpixel"}.get(v["osc_debayer"], "auto")
     cmd += ["--osc-debayer", osc, "--max-viewers", str(limit)]
+    cmd += ["--away-minutes", str(_away(v, "away_minutes")),
+            "--away-answer-minutes", str(_away(v, "away_answer_minutes"))]
     name = str(v["object_name"]).strip()
     if name:
         cmd.append(f"--object-name={name}")        # (= so it may start with "-")
